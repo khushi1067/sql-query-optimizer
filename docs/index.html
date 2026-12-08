@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>SQL Query Optimizer</title>
   <link rel="stylesheet" href="styles.css">
-  <script defer src="app.js"></script>
+  <script defer src="app.js?v=2"></script>
 </head>
 <body>
 <a class="skip-link" href="#main">Skip to workspace</a>
@@ -20,15 +20,15 @@
     <h1>SQL Query Optimizer</h1>
     <p>Benchmark PostgreSQL queries and inspect their execution plans.</p>
   </header>
-  <section id="connection">
-    <h2>Backend connection</h2>
+  <details id="connection">
+    <summary>Connect a private workspace</summary>
     <form id="connect-form">
       <label>Backend URL <input id="endpoint" type="url" placeholder="https://your-backend.example"></label>
       <label>Access token <input id="token" type="password" autocomplete="off"></label>
       <button>Connect</button>
     </form>
-    <p id="connection-help">Connect to your hosted optimizer backend to use PostgreSQL and Gemini.</p>
-  </section>
+    <p id="connection-help">Enter your hosted Flask URL and workspace access token to use CSV uploads and Gemini.</p>
+  </details>
   <p id="status" role="status" tabindex="-1"></p>
   <fieldset id="application" hidden>
     <section id="dataset-start" aria-labelledby="dataset-heading">
@@ -39,6 +39,7 @@
           <p>Practice with 5,000 fictional sales orders.</p>
           <button type="button" id="sample">Use Sample Data</button>
           <p id="sample-note" hidden></p>
+          <p id="browser-note" hidden>Benchmarks run in your browser with PostgreSQL.</p>
         </div>
         <div class="dataset-option">
           <h3>Uploaded datasets</h3>
@@ -47,7 +48,8 @@
             <button>Open dataset</button>
           </form>
           <p id="uploaded-empty" hidden>No uploaded datasets yet.</p>
-          <details>
+          <button type="button" id="private-workspace" class="secondary" hidden>Connect workspace</button>
+          <details id="csv-uploads">
             <summary>Upload CSV files</summary>
             <p id="upload-help">Import CSV files up to 10 MB, 50,000 rows, and 50 columns each.</p>
             <label>Choose CSV files <input type="file" id="files" multiple accept=".csv,text/csv"></label>
@@ -99,7 +101,7 @@
           </form>
           <div id="suggestion"></div>
         </section>
-        <section>
+        <section id="generator">
           <h2>AI SQL generator</h2>
           <p>Gemini receives your question, table schemas, row counts, and suggested join keys.</p>
           <form id="generate-form" class="actions">

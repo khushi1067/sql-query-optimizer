@@ -53,7 +53,11 @@ A **lightweight HTML, CSS, and JavaScript interface with a Flask backend** that 
 
 ## GitHub Pages deployment
 
-GitHub Pages serves the frontend files in `docs/`. PostgreSQL queries, CSV imports, and Gemini requests run in Flask on a separate Python host.
+GitHub Pages serves the frontend files in `docs/`. On the public page, **Use Sample Data** runs PostgreSQL in your browser with PGlite and supports real sample benchmarks, execution plans, and report downloads. Each browser keeps its own temporary sample database. **Connect a private workspace** enables CSV uploads, hosted PostgreSQL benchmarks, and Gemini through Flask.
+
+To deploy the Flask service on Render, [create a Blueprint from this repository](https://render.com/deploy?repo=https%3A%2F%2Fgithub.com%2Fkhushi1067%2Fsql-query-optimizer). The Blueprint configures the service and creates an access token. Supply the restricted PostgreSQL role URLs in Render, and add `GEMINI_API_KEY` and `GEMINI_MODEL` to the service environment if you want Gemini. In GitHub Pages, enter the Render HTTPS service URL and the value of `OPTIMIZER_ACCESS_TOKEN` from Render’s Environment page.
+
+For a manual deployment on another Python host:
 
 1. Deploy this repository on a Python host with HTTPS. Install `requirements.txt` and start a single server process:
 

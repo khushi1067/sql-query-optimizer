@@ -12,6 +12,34 @@ let activeDataset = null;
 let dashboard = null;
 let showBenchmark = false;
 let pending = false;
+const onPages = location.hostname.endsWith(".github.io");
+let browserMode = onPages;
+let sampleWorker;
+let browserState = { upload_configured: false, tables: {}, relationships: [], results: [] };
+
+function runInBrowser(action, body = {}) {
+  if (!sampleWorker) sampleWorker = new Worker("./sample-worker.js", { type: "module" });
+  const worker = sampleWorker;
+  return new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => {
+      worker.terminate();
+      sampleWorker = null;
+      reject(new Error("The sample operation timed out. Try again or use a narrower query."));
+    }, 30000);
+    worker.onmessage = ({ data }) => {
+      clearTimeout(timeout);
+      if (data.error) reject(new Error(data.error));
+      else resolve(data.result);
+    };
+    worker.onerror = () => {
+      clearTimeout(timeout);
+      worker.terminate();
+      sampleWorker = null;
+      reject(new Error("Could not load PostgreSQL in this browser. Refresh the page and try again."));
+    };
+    worker.postMessage({ action, ...body });
+  });
+}
 
 function element(tag, value) {
   const node = document.createElement(tag);
@@ -66,6 +94,29 @@ async function request(action, body, base = endpoint, access = token) {
     throw new Error([error.error || `Request failed (HTTP ${response.status}).`, error.diagnostic].filter(Boolean).join(" "));
   }
   return action === "report" ? response.blob() : response.json();
+}
+
+async function operate(action, body) {
+  if (!browserMode) return request(action, body);
+  if (action === "sample") {
+    browserState = { ...browserState, tables: { sample_sales: await runInBrowser(action) }, results: [] };
+  } else if (action === "compare") {
+    browserState = { ...browserState, results: await runInBrowser(action, body) };
+  } else if (action === "report") {
+    const report = element("main");
+    report.append(element("h1", "SQL Query Optimizer"),
+      element("p", "PostgreSQL benchmarks measured in the browser. Result equivalence is unverified."));
+    for (const result of browserState.results) {
+      report.append(element("h2", result.name), element("pre", result.sql),
+        element("p", `Median: ${result.median_ms} ms · Min: ${result.min_ms} ms · Max: ${result.max_ms} ms`),
+        recordTable(result.metrics.nodes));
+    }
+    return new Blob([`<!doctype html><meta charset="utf-8"><title>SQL benchmark report</title>${report.outerHTML}`],
+      { type: "text/html" });
+  } else {
+    throw new Error("Connect a private workspace to use this feature.");
+  }
+  return browserState;
 }
 
 async function task(message, run) {
@@ -136,8 +187,12 @@ function update(data) {
   const sample = byId("sample");
   const hasSample = workspace.sample_sales?.label === "Sample sales";
   const sampleAvailable = !Object.hasOwn(workspace, "sample_sales");
-  sample.disabled = !hasSample && (!uploadConfigured || !sampleAvailable);
-  byId("sample-note").hidden = hasSample || (uploadConfigured && sampleAvailable);
+  byId("generator").hidden = browserMode;
+  byId("csv-uploads").hidden = browserMode;
+  byId("private-workspace").hidden = !browserMode;
+  byId("browser-note").hidden = !browserMode;
+  sample.disabled = !hasSample && ((!browserMode && !uploadConfigured) || !sampleAvailable);
+  byId("sample-note").hidden = browserMode || hasSample || (uploadConfigured && sampleAvailable);
   byId("sample-note").textContent = sampleAvailable
     ? "Dataset imports are unavailable until the backend is configured."
     : "An uploaded dataset already uses the sample_sales table name.";
@@ -148,6 +203,9 @@ function update(data) {
   if (uploaded.includes(lastChoice)) chooser.value = lastChoice;
   byId("choose-dataset").hidden = !uploaded.length;
   byId("uploaded-empty").hidden = Boolean(uploaded.length);
+  byId("uploaded-empty").textContent = browserMode
+    ? "Connect your private workspace to upload or open your own data."
+    : "No uploaded datasets yet.";
   byId("upload-help").textContent = uploadConfigured
     ? "Import CSV files up to 10 MB, 50,000 rows, and 50 columns each."
     : "Set UPLOAD_DATABASE_URL on the backend to enable dataset imports.";
@@ -189,7 +247,8 @@ function update(data) {
         preview.replaceChildren(table(rows.columns, rows.rows));
       })));
     }
-    panel.append(preview, button(`Delete ${name}`, () => {
+    panel.append(preview);
+    if (!browserMode) panel.append(button(`Delete ${name}`, () => {
       if (window.confirm(`Delete ${name} from PostgreSQL?`)) {
         task("Deleting table…", async () => {
           update(await request("delete", { name, confirmed: true }));
@@ -214,7 +273,7 @@ function update(data) {
 function renderResults(data) {
   const results = data.results;
   byId("benchmark").hidden = !results.length;
-  byId("advisor").hidden = !results.length;
+  byId("advisor").hidden = browserMode || !results.length;
   const target = byId("results");
   const proposal = byId("suggestion");
   target.replaceChildren();
@@ -311,7 +370,7 @@ byId("sample").onclick = () => {
     return;
   }
   task("Loading sample sales…", async () => {
-    update(await request("sample", {}));
+    update(await operate("sample", {}));
     openDataset("sample_sales");
   });
 };
@@ -334,7 +393,7 @@ byId("compare-form").onsubmit = (event) => {
   event.preventDefault();
   const queries = Array.from(byId("queries").querySelectorAll("textarea"), (editor) => editor.value);
   task("Running PostgreSQL benchmarks…", async () => {
-    const result = await request("compare", { queries, runs: Number(byId("runs").value) });
+    const result = await operate("compare", { queries, runs: Number(byId("runs").value) });
     showBenchmark = true;
     update(result);
   });
@@ -368,7 +427,7 @@ byId("run").onclick = () => task("Running generated SQL…", async () => {
   byId("preview").replaceChildren(element("p", `${rows.truncated ? "Showing first " : ""}${rows.rows.length} rows`), table(rows.columns, rows.rows));
 });
 byId("report").onclick = () => task("Preparing report…", async () => {
-  const url = URL.createObjectURL(await request("report"));
+  const url = URL.createObjectURL(await operate("report"));
   const link = element("a");
   link.href = url;
   link.download = "sql_optimization_report.html";
@@ -379,19 +438,20 @@ byId("report").onclick = () => task("Preparing report…", async () => {
 function connect(base, access) {
   return task("Connecting…", async () => {
     const data = await request("workspace", undefined, base, access);
-    if (endpoint !== base || token !== access) {
+    if (browserMode || endpoint !== base || token !== access) {
       workspace = {};
       activeDataset = null;
       byId("queries").replaceChildren();
       byId("uploads").replaceChildren();
       byId("draft").hidden = true;
     }
+    browserMode = false;
     endpoint = base;
     token = access;
     byId("token").value = "";
     update(data);
     application.hidden = false;
-    connection.hidden = !base;
+    connection.hidden = true;
   });
 }
 
@@ -407,10 +467,23 @@ byId("connect-form").onsubmit = (event) => {
     }
     connect(url.origin, byId("token").value);
   } else {
-    connect("", byId("token").value);
+    if (onPages) {
+      status.textContent = "Enter your private workspace’s HTTPS URL.";
+      byId("endpoint").focus();
+    } else {
+      connect("", byId("token").value);
+    }
   }
 };
-if (!location.hostname.endsWith(".github.io")) {
+byId("private-workspace").onclick = () => {
+  connection.open = true;
+  byId("endpoint").focus();
+};
+if (onPages) {
+  update(browserState);
+  application.hidden = false;
+} else {
+  connection.open = true;
   byId("connection-help").textContent = "Leave the URL blank to connect to the backend serving this page.";
   connect("", "");
 }

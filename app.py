@@ -59,6 +59,10 @@ def create_app():
                 response.headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
         return response
 
+    @app.get("/healthz")
+    def health():
+        return {"status": "ok"}
+
     @app.get("/")
     @app.get("/<any(styles.css, app.js):asset>")
     def index(asset="index.html"):

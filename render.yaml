@@ -1,0 +1,19 @@
+services:
+  - type: web
+    name: sql-query-optimizer
+    runtime: python
+    plan: free
+    buildCommand: python -m pip install -r requirements.txt
+    startCommand: waitress-serve --listen=0.0.0.0:$PORT app:app
+    healthCheckPath: /healthz
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.13.5
+      - key: OPTIMIZER_FRONTEND_ORIGIN
+        value: https://khushi1067.github.io
+      - key: OPTIMIZER_ACCESS_TOKEN
+        generateValue: true
+      - key: READONLY_DATABASE_URL
+        sync: false
+      - key: UPLOAD_DATABASE_URL
+        sync: false
