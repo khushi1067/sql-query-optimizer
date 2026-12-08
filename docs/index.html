@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>SQL Query Optimizer</title>
   <link rel="stylesheet" href="styles.css">
-  <script defer src="app.js?v=3"></script>
+  <script defer src="app.js?v=4"></script>
 </head>
 <body>
 <a class="skip-link" href="#main">Skip to workspace</a>
@@ -90,11 +90,6 @@
           <p>Result equivalence is unverified. Compare query outputs before adopting a rewrite.</p>
           <div id="results"></div>
           <button type="button" id="report" class="secondary">Download HTML report</button>
-        </section>
-        <section id="browser-gemini" hidden>
-          <h2>Gemini access</h2>
-          <label>Personal Gemini API key <input id="gemini-key" type="password" autocomplete="off" spellcheck="false"></label>
-          <p>The page sends your key directly to Google and clears it on reload. Gemini requests use your own quota. <a href="https://aistudio.google.com/api-keys" target="_blank" rel="noopener noreferrer">Get a key in Google AI Studio</a>.</p>
         </section>
         <section id="advisor" hidden>
           <h2>AI optimization advisor</h2>

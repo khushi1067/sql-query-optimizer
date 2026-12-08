@@ -96,18 +96,15 @@ async function request(action, body, base = endpoint, access = token) {
   return action === "report" ? response.blob() : response.json();
 }
 
-async function askBrowserGemini(action, context) {
-  const input = byId("gemini-key");
-  const key = input.value.trim();
-  if (!key) {
-    requestAnimationFrame(() => input.focus());
-    throw new Error("Enter your personal Gemini API key in Gemini access.");
+async function askPublicGemini(action, body) {
+  const response = await fetch("./public-ai.json", { cache: "no-store" });
+  const { origin } = response.ok ? await response.json() : {};
+  if (!origin) throw new Error("Public Gemini is awaiting server setup.");
+  const url = new URL(origin);
+  if (url.protocol !== "https:" || url.origin !== origin) {
+    throw new Error("Public Gemini is awaiting server setup.");
   }
-  const { requestGemini } = await import("./browser-gemini.mjs");
-  return requestGemini(key, action, {
-    schema: { sample_sales: browserState.tables.sample_sales.columns },
-    ...context,
-  });
+  return request(`public-ai/${action}`, body, origin, "");
 }
 
 async function operate(action, body) {
@@ -117,15 +114,13 @@ async function operate(action, body) {
   } else if (action === "compare") {
     browserState = { ...browserState, results: await runInBrowser(action, body), suggestion: null, trial: null };
   } else if (action === "generate") {
-    return askBrowserGemini(action, { question: body.question });
+    return askPublicGemini(action, { question: body.question });
   } else if (action === "run") {
     return runInBrowser(action, body);
   } else if (action === "advise") {
     if (!body.consent) throw new Error("Consent is required to share benchmark context with Gemini.");
-    const benchmarks = browserState.results.map(({ sql, median_ms, metrics }) => ({
-      sql, median_ms, nodes: metrics.nodes.slice(0, 24),
-    })).sort((first, second) => first.median_ms - second.median_ms);
-    const suggestion = await askBrowserGemini(action, { benchmarks });
+    const benchmarks = browserState.results.map(({ sql, median_ms }) => ({ sql, median_ms }));
+    const suggestion = await askPublicGemini(action, { benchmarks, consent: body.consent });
     browserState = { ...browserState, suggestion, trial: null };
   } else if (action === "trial") {
     const baseline = browserState.results.reduce((best, result) => result.median_ms < best.median_ms ? result : best);
@@ -216,7 +211,6 @@ function update(data) {
   const sample = byId("sample");
   const hasSample = workspace.sample_sales?.label === "Sample sales";
   const sampleAvailable = !Object.hasOwn(workspace, "sample_sales");
-  byId("browser-gemini").hidden = !browserMode;
   byId("include-sample-label").hidden = browserMode;
   byId("csv-uploads").hidden = browserMode;
   byId("private-workspace").hidden = !browserMode;
@@ -476,7 +470,6 @@ function connect(base, access) {
       byId("draft").hidden = true;
     }
     browserMode = false;
-    byId("gemini-key").value = "";
     endpoint = base;
     token = access;
     byId("token").value = "";

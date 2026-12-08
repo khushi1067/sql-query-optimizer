@@ -188,7 +188,7 @@ def _quota_retry_delay(exc: errors.APIError, backoff: float) -> float | None:
 
 def _request(models: tuple[str, ...], key: str, payload: dict, retry_delays: tuple[float, ...], *,
              system_prompt: str = SYSTEM_PROMPT, response_model: type[BaseModel] = Suggestion,
-             json_mode: bool = False) -> tuple[types.GenerateContentResponse, str]:
+             json_mode: bool = False, max_output_tokens: int | None = None) -> tuple[types.GenerateContentResponse, str]:
     try:
         with genai.Client(
             api_key=key,
@@ -207,6 +207,7 @@ def _request(models: tuple[str, ...], key: str, payload: dict, retry_delays: tup
             if json_mode:
                 options["config"] = types.GenerateContentConfig(
                     system_instruction=system_prompt, response_mime_type="application/json",
+                    max_output_tokens=max_output_tokens,
                 )
             else:
                 contents = system_prompt + "\n" + contents
@@ -420,3 +421,37 @@ def generate_sql(question: str, workspace: dict[str, dict], *,
     if set(generated.tables_used) != references:
         raise AdvisorError("validation", "invalid_tables_used", "Gemini's table list does not match its SQL. Try again.")
     return generated.model_copy(update={"generated_sql": checked, "tables_used": sorted(references)})
+
+
+def public_sample_ai(action: str, payload: dict) -> GeminiResult:
+    """Generate sample advice without accessing a PostgreSQL connection or workspace."""
+    models, key = _gemini_settings()
+    sample_scope = {"sample_sales": "ds_" + "0" * 32}
+    payload["authorized_tables"] = {
+        "sample_sales": {
+            "rows": 5000,
+            "columns": [
+                ["order_id", "INTEGER"], ["order_date", "DATE"], ["region", "TEXT"],
+                ["category", "TEXT"], ["quantity", "INTEGER"], ["unit_price", "NUMERIC"],
+            ],
+        },
+    }
+    generation = action == "generate"
+    schema = GeneratedQuery if generation else Suggestion
+    prompt = GENERATOR_PROMPT if generation else SYSTEM_PROMPT
+    response, model = _request(
+        models[:1], key, payload, (), system_prompt=prompt, response_model=schema,
+        json_mode=True, max_output_tokens=2048,
+    )
+    result = _parse_json(response, GeneratedQuery) if generation else _parse_response(response)
+    if generation:
+        if result.generated_sql:
+            result.generated_sql = validate_sql(result.generated_sql, sample_scope)
+        elif not result.warnings:
+            raise AdvisorError("response_parsing", "missing_sql", "Gemini returned neither SQL nor a clarification.")
+    elif result.no_safe_optimization:
+        result.optimized_sql = ""
+    else:
+        result.optimized_sql = validate_sql(result.optimized_sql, sample_scope)
+    result._generated_by = model
+    return result
