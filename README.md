@@ -53,9 +53,9 @@ A **lightweight HTML, CSS, and JavaScript interface with a Flask backend** that 
 
 ## GitHub Pages deployment
 
-GitHub Pages serves the frontend files in `docs/`. On the public page, **Use Sample Data** runs PostgreSQL in your browser with PGlite and supports real sample benchmarks, execution plans, and report downloads. Each browser keeps its own temporary sample database. With public Gemini enabled, visitors can use the SQL generator and optimization advisor without entering a key. **Connect a private workspace** enables CSV uploads, hosted PostgreSQL benchmarks, and server-configured Gemini.
+GitHub Pages serves the frontend files in `docs/`. On the public page, **Use Sample Data** runs PostgreSQL in your browser with PGlite and supports real sample benchmarks, execution plans, and report downloads. Each browser keeps its own temporary sample database. With public Gemini enabled, visitors can use the SQL generator and optimization advisor without entering a key. For CSV uploads, hosted PostgreSQL benchmarks, and server-configured Gemini, operators open the private Flask application directly.
 
-To deploy on Render, [create a Blueprint from this repository](https://render.com/deploy?repo=https%3A%2F%2Fgithub.com%2Fkhushi1067%2Fsql-query-optimizer). Set `GEMINI_API_KEY` in Render and configure the restricted PostgreSQL URLs for private uploads. Put the service's verified HTTPS origin in `docs/public-ai.json` and push to publish the connection. This file contains only the public origin. For private workspaces, use the generated `OPTIMIZER_ACCESS_TOKEN` from Render's Environment page. Public Gemini is limited to 4 requests per minute and 30 per rolling day per server process. The counters reset when the process restarts.
+To deploy on Render, [create a Blueprint from this repository](https://render.com/deploy?repo=https%3A%2F%2Fgithub.com%2Fkhushi1067%2Fsql-query-optimizer). Set `GEMINI_API_KEY` in Render and configure the restricted PostgreSQL URLs for private uploads. Put the service's verified HTTPS origin in `docs/public-ai.json` and push to publish the connection. This file contains only the public origin. For private workspaces, open the Render service URL directly and use the generated `OPTIMIZER_ACCESS_TOKEN` from Render's Environment page. Public Gemini is limited to 4 requests per minute and 30 per rolling day per server process. The counters reset when the process restarts.
 
 For a manual deployment on another Python host:
 
@@ -66,7 +66,7 @@ For a manual deployment on another Python host:
    ```
 
 2. Set `READONLY_DATABASE_URL`, `UPLOAD_DATABASE_URL`, and any Gemini settings as backend secrets. Also set `OPTIMIZER_ACCESS_TOKEN` to a long random value and `OPTIMIZER_FRONTEND_ORIGIN` to `https://khushi1067.github.io` (or the origin of your Pages site). The origin excludes the repository path. Configure these before exposing the backend. Keep these values out of Git and the Pages files.
-3. In the GitHub repository, open **Settings → Pages**. Choose **Deploy from a branch**, select **main** and **/docs**, then save. Once published, open [the project on GitHub Pages](https://khushi1067.github.io/sql-query-optimizer/), enter the backend's HTTPS origin and your access token, and click **Connect**. The browser keeps the token in memory until you reload the page.
+3. In the GitHub repository, open **Settings → Pages**. Choose **Deploy from a branch**, select **main** and **/docs**, then save. Once published, open [the project on GitHub Pages](https://khushi1067.github.io/sql-query-optimizer/) to use the public sample. To access private datasets, operators open the backend URL directly and sign in there.
 
 The backend has one in-memory workspace shared by anyone with its access token. Use one process, share the token only with trusted operators, and expect the workspace to reset on restart. Imported PostgreSQL tables persist until explicitly deleted. Public visitors can open the Pages frontend, while backend operations require the access token.
 

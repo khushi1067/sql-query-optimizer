@@ -13,7 +13,7 @@ let dashboard = null;
 let showBenchmark = false;
 let pending = false;
 const onPages = location.hostname.endsWith(".github.io");
-let browserMode = onPages;
+const browserMode = onPages;
 let sampleWorker;
 let browserState = { upload_configured: false, tables: {}, relationships: [], results: [] };
 
@@ -212,8 +212,7 @@ function update(data) {
   const hasSample = workspace.sample_sales?.label === "Sample sales";
   const sampleAvailable = !Object.hasOwn(workspace, "sample_sales");
   byId("include-sample-label").hidden = browserMode;
-  byId("csv-uploads").hidden = browserMode;
-  byId("private-workspace").hidden = !browserMode;
+  byId("uploaded-datasets").hidden = browserMode;
   byId("browser-note").hidden = !browserMode;
   sample.disabled = !hasSample && ((!browserMode && !uploadConfigured) || !sampleAvailable);
   byId("sample-note").hidden = browserMode || hasSample || (uploadConfigured && sampleAvailable);
@@ -227,9 +226,6 @@ function update(data) {
   if (uploaded.includes(lastChoice)) chooser.value = lastChoice;
   byId("choose-dataset").hidden = !uploaded.length;
   byId("uploaded-empty").hidden = Boolean(uploaded.length);
-  byId("uploaded-empty").textContent = browserMode
-    ? "Connect your private workspace to upload or open your own data."
-    : "No uploaded datasets yet.";
   byId("upload-help").textContent = uploadConfigured
     ? "Import CSV files up to 10 MB, 50,000 rows, and 50 columns each."
     : "Set UPLOAD_DATABASE_URL on the backend to enable dataset imports.";
@@ -462,14 +458,13 @@ byId("report").onclick = () => task("Preparing report…", async () => {
 function connect(base, access) {
   return task("Connecting…", async () => {
     const data = await request("workspace", undefined, base, access);
-    if (browserMode || endpoint !== base || token !== access) {
+    if (endpoint !== base || token !== access) {
       workspace = {};
       activeDataset = null;
       byId("queries").replaceChildren();
       byId("uploads").replaceChildren();
       byId("draft").hidden = true;
     }
-    browserMode = false;
     endpoint = base;
     token = access;
     byId("token").value = "";
@@ -479,35 +474,28 @@ function connect(base, access) {
   });
 }
 
-byId("connect-form").onsubmit = (event) => {
-  event.preventDefault();
-  const value = byId("endpoint").value.trim();
-  if (value) {
-    const url = new URL(value);
-    if (url.protocol !== "https:" || url.username || url.password || url.pathname !== "/" || url.search || url.hash) {
-      status.className = "error";
-      status.textContent = "Enter the HTTPS origin of the backend, without a path or credentials.";
-      return;
-    }
-    connect(url.origin, byId("token").value);
-  } else {
-    if (onPages) {
-      status.textContent = "Enter your private workspace’s HTTPS URL.";
-      byId("endpoint").focus();
-    } else {
-      connect("", byId("token").value);
-    }
-  }
-};
-byId("private-workspace").onclick = () => {
-  connection.open = true;
-  byId("endpoint").focus();
-};
 if (onPages) {
+  connection.remove();
   update(browserState);
   application.hidden = false;
 } else {
+  connection.hidden = false;
   connection.open = true;
   byId("connection-help").textContent = "Leave the URL blank to connect to the backend serving this page.";
+  byId("connect-form").onsubmit = (event) => {
+    event.preventDefault();
+    const value = byId("endpoint").value.trim();
+    if (value) {
+      const url = new URL(value);
+      if (url.protocol !== "https:" || url.username || url.password || url.pathname !== "/" || url.search || url.hash) {
+        status.className = "error";
+        status.textContent = "Enter the HTTPS origin of the backend, without a path or credentials.";
+        return;
+      }
+      connect(url.origin, byId("token").value);
+    } else {
+      connect("", byId("token").value);
+    }
+  };
   connect("", "");
 }
