@@ -38,17 +38,34 @@ function metricsFromPlan(plan) {
   };
 }
 
+function selectStatement(query) {
+  const statement = query.trim();
+  if (statement.length > 20_000 || !/^(select|with)\b/i.test(statement)) {
+    throw new Error("Enter one SELECT query per editor, up to 20,000 characters.");
+  }
+  return statement;
+}
+
+export async function previewSample(db, query) {
+  const statement = selectStatement(query).replace(/;\s*$/, "");
+  return db.transaction(async (tx) => {
+    await tx.exec("SET TRANSACTION READ ONLY");
+    const result = await tx.query(
+      `SELECT * FROM (\n${statement}\n) AS preview LIMIT 101`, [], { rowMode: "array" },
+    );
+    return {
+      columns: result.fields.map((field) => field.name),
+      rows: result.rows.slice(0, 100),
+      truncated: result.rows.length > 100,
+    };
+  });
+}
+
 export async function benchmarkSample(db, queries, runs) {
   if (!Array.isArray(queries) || queries.length < 2 || queries.length > 5 || ![1, 5].includes(runs)) {
     throw new Error("Provide 2 to 5 SELECT queries and select 1 or 5 repetitions.");
   }
-  const statements = queries.map((query) => {
-    const statement = query.trim();
-    if (statement.length > 20_000 || !/^(select|with)\b/i.test(statement)) {
-      throw new Error("Enter one SELECT query per editor, up to 20,000 characters.");
-    }
-    return statement;
-  });
+  const statements = queries.map(selectStatement);
   const measurements = statements.map(() => []);
   await db.transaction(async (tx) => {
     await tx.exec("SET TRANSACTION READ ONLY");

@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>SQL Query Optimizer</title>
   <link rel="stylesheet" href="styles.css">
-  <script defer src="app.js?v=2"></script>
+  <script defer src="app.js?v=3"></script>
 </head>
 <body>
 <a class="skip-link" href="#main">Skip to workspace</a>
@@ -91,11 +91,16 @@
           <div id="results"></div>
           <button type="button" id="report" class="secondary">Download HTML report</button>
         </section>
+        <section id="browser-gemini" hidden>
+          <h2>Gemini access</h2>
+          <label>Personal Gemini API key <input id="gemini-key" type="password" autocomplete="off" spellcheck="false"></label>
+          <p>The page sends your key directly to Google and clears it on reload. Gemini requests use your own quota. <a href="https://aistudio.google.com/api-keys" target="_blank" rel="noopener noreferrer">Get a key in Google AI Studio</a>.</p>
+        </section>
         <section id="advisor" hidden>
           <h2>AI optimization advisor</h2>
           <form id="advise-form">
             <label class="check"><input id="consent" type="checkbox" required> Share benchmark SQL, schemas, and performance metadata with Google Gemini</label>
-            <label class="check"><input id="include-sample" type="checkbox"> Also share up to 10 rows</label>
+            <label class="check" id="include-sample-label"><input id="include-sample" type="checkbox"> Also share up to 10 rows</label>
             <label id="sample-label" hidden>Sample table <select id="sample-table"></select></label>
             <button>Ask AI to optimize</button>
           </form>
