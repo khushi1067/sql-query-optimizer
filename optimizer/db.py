@@ -21,7 +21,7 @@ def read_connection():
     if settings.get("host", "").lower() in {"host", "example.com"}:
         raise ReaderConfigurationError(
             "READONLY_DATABASE_URL still points to the example host. Set it in .env "
-            "to the optimizer_reader URL for the database where you imported the CSV, then restart Streamlit."
+            "to the optimizer_reader URL for the database where you imported the CSV, then restart the server."
         )
     with psycopg.connect(url, connect_timeout=8, autocommit=False, prepare_threshold=None) as conn:
         with conn.transaction():

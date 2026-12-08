@@ -1,11 +1,11 @@
 # SQL Query Optimizer
 
-A **single-page Streamlit application** that imports a user's CSV into Neon PostgreSQL, benchmarks 2–5 user-written `SELECT` queries with real `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)` measurements, and offers an **optional AI Optimization Advisor** that proposes a SQL rewrite and lets you benchmark it.
+A **lightweight HTML, CSS, and JavaScript interface with a Flask backend** that loads built-in sample sales or user CSVs into Neon PostgreSQL, benchmarks 2–5 user-written `SELECT` queries with real `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)` measurements, and offers an **optional AI Optimization Advisor** that proposes a SQL rewrite and lets you benchmark it.
 
 ## Features
 
 - CSV import (up to 10 MB, 50,000 rows, 50 columns), preview and inferred PostgreSQL types
-- Multiple editable SQL queries; no canned experiments or seeded data
+- Built-in fictional sales dataset with 5,000 orders and editable starter queries
 - Five-run, alternating-order PostgreSQL benchmarking with median, min/max, planning time and buffer statistics
 - Execution-plan tree inspection and conservative performance insights
 - AI suggestion (Google Gemini API) informed by SQL, schema, execution-plan nodes and real timings
@@ -35,13 +35,15 @@ A **single-page Streamlit application** that imports a user's CSV into Neon Post
 
 4. Optional: set `GEMINI_API_KEY` and `GEMINI_MODEL` in `.env` for AI suggestions. Use a text-generation model. The advisor asks for JSON in the text response and validates it locally.
 
-   The app loads `.env` from the project directory and keeps values already exported in the launching shell. Start it with `python -m streamlit run app.py` to use the same interpreter as your Python CLI checks. Restart Streamlit after changing `.env`. The generator and optimization advisor try `GEMINI_MODEL` first. Optionally set `GEMINI_FALLBACK_MODELS` to an ordered, comma-separated list of models available to your key. A fallback is used only after retries for HTTP 500 or 503. HTTP 429 stays on the current model and follows Google's retry guidance within a short wait limit. The dashboard identifies the responding model or shows a sanitized failure stage.
+   The app loads `.env` from the project directory and keeps values already exported in the launching shell. Restart the backend after changing `.env`. The generator and optimization advisor try `GEMINI_MODEL` first. Optionally set `GEMINI_FALLBACK_MODELS` to an ordered, comma-separated list of models available to your key. A fallback is used only after retries for HTTP 500 or 503. HTTP 429 stays on the current model and follows Google's retry guidance within a short wait limit. The dashboard identifies the responding model or shows a sanitized failure stage.
 
 5. Run:
 
    ```bash
-   streamlit run app.py
+   python app.py
    ```
+
+   Open [http://127.0.0.1:8000](http://127.0.0.1:8000).
 
 6. Tests:
 
@@ -49,11 +51,28 @@ A **single-page Streamlit application** that imports a user's CSV into Neon Post
    pytest -q
    ```
 
+## GitHub Pages deployment
+
+GitHub Pages serves the frontend files in `docs/`. PostgreSQL queries, CSV imports, and Gemini requests run in Flask on a separate Python host.
+
+1. Deploy this repository on a Python host with HTTPS. Install `requirements.txt` and start a single server process:
+
+   ```bash
+   waitress-serve --listen=0.0.0.0:${PORT:-8000} app:app
+   ```
+
+2. Set `READONLY_DATABASE_URL`, `UPLOAD_DATABASE_URL`, and any Gemini settings as backend secrets. Also set `OPTIMIZER_ACCESS_TOKEN` to a long random value and `OPTIMIZER_FRONTEND_ORIGIN` to `https://khushi1067.github.io` (or the origin of your Pages site). The origin excludes the repository path. Configure these before exposing the backend. Keep these values out of Git and the Pages files.
+3. In the GitHub repository, open **Settings → Pages**. Choose **Deploy from a branch**, select **main** and **/docs**, then save. Once published, open [the project on GitHub Pages](https://khushi1067.github.io/sql-query-optimizer/), enter the backend's HTTPS origin and your access token, and click **Connect**. The browser keeps the token in memory until you reload the page.
+
+The backend has one in-memory workspace shared by anyone with its access token. Use one process, share the token only with trusted operators, and expect the workspace to reset on restart. Imported PostgreSQL tables persist until explicitly deleted. Public visitors can open the Pages frontend, while backend operations require the access token.
+
 ## Usage
 
-Choose one or more CSVs in the same dashboard. Give each file a unique SQL table name and click its **Import dataset into PostgreSQL** button. Removing a file from the uploader leaves its imported table available. Expand a workspace table to inspect its schema, preview its first ten rows, or confirm its deletion. Use **Join keys and examples** to see columns with matching names and types. These hints require checking against your data.
+At startup, use **Sample data** to load or reopen `sample_sales`, or select a table under **Uploaded datasets** and click **Open dataset**. Opening a dataset shows the SQL workspace with starter queries for that table. Use **Change dataset** to return to the chooser.
 
-Use 1 to 40 lowercase letters, digits, or underscores, starting with a letter. Reserved PostgreSQL keywords and internal names are unavailable. Separate sessions can reuse friendly names. Use `FROM customers`, `FROM optimizer_data.customers`, or an explicit alias. Qualify columns with the table name or alias, as in `customers.id` or `c.id`.
+Under **Uploaded datasets**, expand **Upload CSV files** to choose one or more files. Give each file a unique SQL table name and click its **Import into PostgreSQL** button. Removing a file from the uploader leaves its imported table available. Expand a workspace table to inspect its schema, preview its first ten rows, or confirm its deletion. Use **Suggested join keys** to see columns with matching names and types. These hints require checking against your data.
+
+Use 1 to 40 lowercase letters, digits, or underscores, starting with a letter. Reserved PostgreSQL keywords and internal names are unavailable. Use `FROM customers`, `FROM optimizer_data.customers`, or an explicit alias. Qualify columns with the table name or alias, as in `customers.id` or `c.id`.
 
 ```sql
 SELECT c.customer_id, sum(s.amount) AS total
@@ -66,13 +85,13 @@ Enter two or more queries and click **Analyze and compare**. PostgreSQL plan sum
 
 Use **AI SQL Generator** to draft a query in English. Gemini receives the question and workspace schema metadata. The app checks the returned SQL and binds its names using PostgreSQL's parse step without running the query. Review the assumptions and edit the draft in its own SQL editor. **Copy SQL** copies the current text. **Run Generated Query** explicitly executes the draft through the restricted reader and displays up to 100 rows in a separate preview. The generator leaves the comparison editors, benchmarks, and optimization advisor state alone.
 
-If **Import dataset** is disabled, check that the project has a `.env` file with the provisioned `UPLOAD_DATABASE_URL`. Streamlit reads `.env` and environment variables. The `.env.example` file is a template. After updating the configuration, restart Streamlit.
+If **Load sample sales** or **Import into PostgreSQL** is disabled, check that the project has a `.env` file with the provisioned `UPLOAD_DATABASE_URL`. The backend reads `.env` and environment variables. The `.env.example` file is a template. After updating the configuration, restart the backend.
 
 ## Architecture
 
 ```mermaid
 flowchart TD
-  A[Streamlit single dashboard] --> B[CSV validator and import service]
+  A[Browser dashboard and Flask API] --> B[CSV validator and import service]
   A --> C[AST SQL validation and PostgreSQL benchmarking]
   B --> D[(Neon PostgreSQL: optimizer_data)]
   C --> D
@@ -83,10 +102,10 @@ flowchart TD
 
 ### Security model and important limitations
 
-- The uploader can create/delete tables in `optimizer_data` only; the reader has SELECT grants on imported tables, `default_transaction_read_only`, and application-level transaction read-only enforcement. Neither app role is intended to access the sample e-commerce tables.
-- AST validation rejects modifying statements, admin SQL, most functions and references outside the active uploaded table. SQL still executes only as the restricted reader. Do not mistake parser checks for complete SQL security.
-- **This is a local/single-user educational prototype.** Physical table names are randomly generated, but session state is not authorization. A shared read-only DB role can access other uploaded tables if their names are learned. Do not deploy to untrusted multiple users without real authentication, per-user privileges, database-enforced isolation, resource controls and a cleanup service.
-- Importing another CSV leaves the existing workspace tables in place. Confirm deletion in an individual table panel to remove it. Closing a session can leave tables behind. Audit and remove stale `optimizer_data.ds_*` tables with a privileged administrator.
+- The uploader can create/delete tables in `optimizer_data` only; the reader has SELECT grants on workspace tables, `default_transaction_read_only`, and application-level transaction read-only enforcement.
+- AST validation rejects modifying statements, admin SQL, most functions and references outside the active workspace tables. SQL still executes only as the restricted reader. Do not mistake parser checks for complete SQL security.
+- **This is a single-workspace educational prototype.** The backend access token grants access to the whole workspace. A shared read-only DB role can access other uploaded tables if their names are learned. Do not deploy to untrusted multiple users without real authentication, per-user privileges, database-enforced isolation, resource controls and a cleanup service.
+- Importing another CSV leaves the existing workspace tables in place. Confirm deletion in an individual table panel to remove it. Restarting the backend can leave tables behind. Audit and remove stale `optimizer_data.ds_*` tables with a privileged administrator.
 - Runtime measurements vary with cache state, background workload and dataset size; five runs do not guarantee statistical significance. Small CSV datasets may yield almost identical execution plans. SQL equivalence is **not** proven automatically.
 - With consent, the advisor sends submitted SQL, bounded plan summaries, and schemas, sizes, possible join keys, and available index metadata for the relevant tables. Sharing up to ten rows from one selected table requires separate opt-in. SQL literals can contain sensitive information. Treat uploaded data as confidential and read your provider's data policies.
 - Never upload secrets or personal information to a public instance. Keep `.env` outside Git.

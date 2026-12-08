@@ -3,8 +3,10 @@ import io
 import re
 import uuid
 from dataclasses import dataclass
+from datetime import date, timedelta
 from decimal import Decimal
 from itertools import combinations
+from random import Random
 import pandas as pd
 from pglast import keywords
 from psycopg import sql
@@ -149,6 +151,21 @@ def inspect_csv(content: bytes, filename: str) -> UploadPreview:
     frame.columns = normalize_headers(list(frame.columns))
     frame = frame.replace("", None)
     return UploadPreview(frame, infer_types(frame))
+
+
+def sample_sales_preview() -> UploadPreview:
+    """Build the same fictional sales dataset for every workspace."""
+    random = Random(42)
+    start = date(2025, 1, 1)
+    lines = ["order_id,order_date,region,category,quantity,unit_price"]
+    for order_id in range(1, 5001):
+        order_date = start + timedelta(days=random.randrange(365))
+        region = random.choice(("East", "West", "North", "South"))
+        category = random.choice(("Books", "Electronics", "Home", "Sports"))
+        quantity = random.randint(1, 8)
+        dollars, cents = divmod(random.randint(500, 30000), 100)
+        lines.append(f"{order_id},{order_date},{region},{category},{quantity},{dollars}.{cents:02d}")
+    return inspect_csv("\n".join(lines).encode("utf-8"), "sample_sales.csv")
 
 
 def create_dataset(preview: UploadPreview, display_name: str, friendly_name: str | None = None) -> dict:

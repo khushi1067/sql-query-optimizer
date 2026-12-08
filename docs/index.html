@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SQL Query Optimizer</title>
+  <link rel="stylesheet" href="styles.css">
+  <script defer src="app.js"></script>
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to workspace</a>
+<div class="topbar">
+  <div class="topbar-inner">
+    <a class="brand" href="./"><span class="brand-mark" aria-hidden="true">›_</span> SQL Optimizer</a>
+    <a id="workspace-link" href="#workspace" hidden>Workspace</a>
+  </div>
+</div>
+<main id="main">
+  <header class="intro">
+    <h1>SQL Query Optimizer</h1>
+    <p>Benchmark PostgreSQL queries and inspect their execution plans.</p>
+  </header>
+  <section id="connection">
+    <h2>Backend connection</h2>
+    <form id="connect-form">
+      <label>Backend URL <input id="endpoint" type="url" placeholder="https://your-backend.example"></label>
+      <label>Access token <input id="token" type="password" autocomplete="off"></label>
+      <button>Connect</button>
+    </form>
+    <p id="connection-help">Connect to your hosted optimizer backend to use PostgreSQL and Gemini.</p>
+  </section>
+  <p id="status" role="status" tabindex="-1"></p>
+  <fieldset id="application" hidden>
+    <section id="dataset-start" aria-labelledby="dataset-heading">
+      <h2 id="dataset-heading" tabindex="-1">Choose a dataset</h2>
+      <div class="dataset-options">
+        <div class="dataset-option">
+          <h3>Sample data</h3>
+          <p>Practice with 5,000 fictional sales orders.</p>
+          <button type="button" id="sample">Use Sample Data</button>
+          <p id="sample-note" hidden></p>
+        </div>
+        <div class="dataset-option">
+          <h3>Uploaded datasets</h3>
+          <form id="choose-dataset">
+            <label>Dataset <select id="dataset-select" required></select></label>
+            <button>Open dataset</button>
+          </form>
+          <p id="uploaded-empty" hidden>No uploaded datasets yet.</p>
+          <details>
+            <summary>Upload CSV files</summary>
+            <p id="upload-help">Import CSV files up to 10 MB, 50,000 rows, and 50 columns each.</p>
+            <label>Choose CSV files <input type="file" id="files" multiple accept=".csv,text/csv"></label>
+            <div id="uploads"></div>
+          </details>
+        </div>
+      </div>
+    </section>
+    <div id="dataset-view" hidden>
+      <section id="workspace">
+        <h2>Workspace tables</h2>
+        <p id="active-dataset"></p>
+        <button type="button" class="secondary" id="change-dataset">Change dataset</button>
+        <div id="tables"></div>
+        <details id="relationships" hidden>
+          <summary>Suggested join keys</summary>
+          <p>Matching names and types suggest possible keys. Verify uniqueness and relationships before joining.</p>
+          <div id="join-table"></div>
+          <pre id="join-example"></pre>
+        </details>
+      </section>
+      <div>
+        <section>
+          <h2>SQL workspace</h2>
+          <p>Compare two to five read-only SELECT queries.</p>
+          <form id="compare-form">
+            <div id="queries" class="editors"></div>
+            <div class="actions">
+              <button type="button" class="secondary" id="add">Add query</button>
+              <button type="button" class="secondary" id="remove">Remove last query</button>
+              <label>Repetitions <select id="runs"><option>5</option><option>1</option></select></label>
+              <button>Analyze and compare</button>
+            </div>
+          </form>
+        </section>
+        <section id="benchmark" hidden>
+          <h2>Benchmark results</h2>
+          <p>Result equivalence is unverified. Compare query outputs before adopting a rewrite.</p>
+          <div id="results"></div>
+          <button type="button" id="report" class="secondary">Download HTML report</button>
+        </section>
+        <section id="advisor" hidden>
+          <h2>AI optimization advisor</h2>
+          <form id="advise-form">
+            <label class="check"><input id="consent" type="checkbox" required> Share benchmark SQL, schemas, and performance metadata with Google Gemini</label>
+            <label class="check"><input id="include-sample" type="checkbox"> Also share up to 10 rows</label>
+            <label id="sample-label" hidden>Sample table <select id="sample-table"></select></label>
+            <button>Ask AI to optimize</button>
+          </form>
+          <div id="suggestion"></div>
+        </section>
+        <section>
+          <h2>AI SQL generator</h2>
+          <p>Gemini receives your question, table schemas, row counts, and suggested join keys.</p>
+          <form id="generate-form" class="actions">
+            <label class="grow">Describe your query <input id="question" required maxlength="2000" placeholder="Which region had the highest sales?"></label>
+            <button>Generate SQL</button>
+          </form>
+          <div id="draft" hidden>
+            <div id="explanation"></div>
+            <label>Generated SQL <textarea id="generated-sql" spellcheck="false"></textarea></label>
+            <div class="actions">
+              <button type="button" id="copy" class="secondary">Copy SQL</button>
+              <button type="button" id="run">Run generated query</button>
+            </div>
+            <div id="preview"></div>
+          </div>
+        </section>
+      </div>
+    </div>
+  </fieldset>
+  <noscript>Enable JavaScript to use the optimizer.</noscript>
+</main>
+</body>
+</html>

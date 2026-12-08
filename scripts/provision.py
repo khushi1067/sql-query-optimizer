@@ -1,6 +1,6 @@
 """One-time provisioning, run explicitly with ADMIN_DATABASE_URL and --apply.
 
-Never run this script from Streamlit. The administrator URL is not used by the app.
+Never run this script from the web application. The administrator URL is not used by the app.
 """
 from __future__ import annotations
 import argparse

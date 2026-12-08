@@ -110,8 +110,9 @@ API_FAILURES = {
     403: ("access_denied", "Gemini denied access. Check the key's access to the configured model."),
     404: ("model_unavailable", "Gemini could not find the configured model. Check GEMINI_MODEL and model access."),
     429: ("rate_limit", "Gemini is rate limiting requests. Check your quota or try again later."),
-    500: ("server_error", "Gemini encountered a temporary server error. Try again later."),
-    503: ("unavailable", "Gemini is temporarily unavailable. Try again later."),
+    500: ("server_error", "Gemini isn’t responding right now due to a temporary server error. Please try again in a moment."),
+    503: ("unavailable", "Gemini isn’t responding right now. The service may be busy. Please try again in a moment."),
+    504: ("timeout", "Gemini isn’t responding right now. Please try again in a moment."),
 }
 
 
@@ -129,9 +130,9 @@ def _api_failure(exc: errors.APIError) -> tuple[str, str]:
     details, message = _error_fields(exc)
     reasons = {detail["reason"] for detail in details if isinstance(detail.get("reason"), str)}
     if exc.code == 503 and "high demand" in message:
-        return "unavailable", "Gemini reported high demand for this model. Try again later."
+        return "unavailable", "Gemini is busy due to high demand and couldn’t respond. Please try again in a moment."
     if exc.code == 400 and "manually set deadline" in message and "minimum allowed deadline" in message:
-        return "deadline_too_short", "Gemini rejected the app's request deadline. Restart Streamlit to load the updated Gemini client."
+        return "deadline_too_short", "Gemini rejected the app's request deadline. Restart the server to load the updated Gemini client."
     if reasons & {"API_KEY_INVALID", "API_KEY_EXPIRED", "API_KEY_SERVICE_BLOCKED",
                   "API_KEY_NOT_FOUND", "API_KEY_RESTRICTED"} or any(
         phrase in message for phrase in ("api key not valid", "reported as leaked")
@@ -221,7 +222,7 @@ def _request(models: tuple[str, ...], key: str, payload: dict, retry_delays: tup
                             if delay is None and len(models) > 1:
                                 raise AdvisorError(
                                     "request", "models_exhausted",
-                                    "All configured Gemini models encountered temporary server errors. Try again later.",
+                                    "All configured Gemini models are temporarily unavailable. Please try again in a moment.",
                                     cause=exc, code=exc.code,
                                 ) from None
                         elif exc.code == 429 and delay is not None:
@@ -235,11 +236,9 @@ def _request(models: tuple[str, ...], key: str, payload: dict, retry_delays: tup
         raise
     except errors.APIError as exc:
         category, message = _api_failure(exc)
-        if exc.code in TRANSIENT_SERVER_ERRORS and len(models) == 1:
-            message += " No fallback model is configured in GEMINI_FALLBACK_MODELS."
         raise AdvisorError("request", category, message, cause=exc, code=exc.code) from None
     except httpx2.TimeoutException as exc:
-        raise AdvisorError("request", "timeout", "Gemini timed out. Try again.", cause=exc) from None
+        raise AdvisorError("request", "timeout", "Gemini timed out and isn’t responding right now. Please try again in a moment.", cause=exc) from None
     except httpx2.RequestError as exc:
         raise AdvisorError(
             "request", "transport", "Could not reach Gemini. Check the network or try again.",
@@ -288,10 +287,10 @@ def _parse_response(response: types.GenerateContentResponse) -> Suggestion:
 def _gemini_settings() -> tuple[tuple[str, ...], str]:
     key = os.getenv("GEMINI_API_KEY", "").strip()
     if not key:
-        raise AdvisorError("configuration", "missing_key", "Set GEMINI_API_KEY in .env and restart Streamlit.")
+        raise AdvisorError("configuration", "missing_key", "Set GEMINI_API_KEY in .env and restart the server.")
     model = os.getenv("GEMINI_MODEL", "").strip()
     if not model:
-        raise AdvisorError("configuration", "missing_model", "Set GEMINI_MODEL in .env and restart Streamlit.")
+        raise AdvisorError("configuration", "missing_model", "Set GEMINI_MODEL in .env and restart the server.")
     fallbacks = (name.strip() for name in os.getenv("GEMINI_FALLBACK_MODELS", "").split(","))
     models = tuple(dict.fromkeys((model, *(name for name in fallbacks if name))))
     return models, key
