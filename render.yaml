@@ -4,7 +4,7 @@ services:
     runtime: python
     plan: free
     buildCommand: python -m pip install -r requirements.txt
-    startCommand: waitress-serve --listen=0.0.0.0:$PORT app:app
+    startCommand: waitress-serve --listen=0.0.0.0:$PORT --url-scheme=https app:app
     healthCheckPath: /healthz
     envVars:
       - key: PYTHON_VERSION
@@ -19,7 +19,3 @@ services:
         value: https://khushi1067.github.io
       - key: OPTIMIZER_ACCESS_TOKEN
         generateValue: true
-      - key: READONLY_DATABASE_URL
-        sync: false
-      - key: UPLOAD_DATABASE_URL
-        sync: false
