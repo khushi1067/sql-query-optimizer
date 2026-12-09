@@ -447,15 +447,29 @@ def public_sample_ai(action: str, payload: dict) -> GeminiResult:
         (model_name,), key, payload, (), system_prompt=prompt, response_model=schema,
         json_mode=True, max_output_tokens=2048, timeout_ms=30000,
     )
-    result = _parse_json(response, GeneratedQuery) if generation else _parse_response(response)
     if generation:
+        result = _parse_json(response, GeneratedQuery)
         if result.generated_sql:
             result.generated_sql = validate_sql(result.generated_sql, sample_scope)
         elif not result.warnings:
             raise AdvisorError("response_parsing", "missing_sql", "Gemini returned neither SQL nor a clarification.")
-    elif result.no_safe_optimization:
+        result._generated_by = model
+        return result
+
+    result = _parse_json(response, Suggestion)
+    if result.no_safe_optimization:
         result.optimized_sql = ""
+        if not result.explanation:
+            result.explanation = "Gemini did not identify a safe rewrite for this comparison."
+        if not result.expected_mechanism:
+            result.expected_mechanism = "The benchmark results describe the original queries."
     else:
         result.optimized_sql = validate_sql(result.optimized_sql, sample_scope)
+        if not result.explanation:
+            result.explanation = "Gemini proposed the SQL above without an explanation."
+        if not result.expected_mechanism:
+            result.expected_mechanism = "Gemini did not specify a performance mechanism. Benchmark the candidate to measure its execution time."
+    if not result.cautions:
+        result.cautions = "Verify that the queries return equivalent results before adopting a rewrite."
     result._generated_by = model
     return result

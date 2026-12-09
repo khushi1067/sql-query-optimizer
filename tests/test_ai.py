@@ -618,3 +618,36 @@ def test_generator_returns_sanitized_provider_diagnostic(gemini, monkeypatch):
     assert failure.json["diagnostic"] == "Stage: request · ServerError · HTTP 503"
     assert "private-fixture" not in failure.get_data(as_text=True)
     assert client.get("/api/workspace").json == before
+
+
+@pytest.mark.parametrize("no_safe_optimization", [True, False])
+def test_public_advisor_accepts_blank_details(gemini, no_safe_optimization):
+    _, generate, _ = gemini
+    generate.return_value = response(json.dumps({
+        "optimized_sql": "" if no_safe_optimization else "SELECT order_id FROM sample_sales;",
+        "explanation": " ",
+        "expected_mechanism": "",
+        "cautions": "",
+        "no_safe_optimization": no_safe_optimization,
+    }))
+
+    result = ai.public_sample_ai("advise", {})
+    assert result.no_safe_optimization == no_safe_optimization
+    assert result.optimized_sql == ("" if no_safe_optimization else "SELECT order_id FROM sample_sales")
+    assert result.explanation and result.expected_mechanism and result.cautions
+
+
+def test_public_advisor_still_rejects_unsafe_sql_with_blank_details(gemini):
+    from optimizer.query import QueryError
+
+    _, generate, _ = gemini
+    generate.return_value = response(json.dumps({
+        "optimized_sql": "DELETE FROM sample_sales",
+        "explanation": "",
+        "expected_mechanism": "",
+        "cautions": "",
+        "no_safe_optimization": False,
+    }))
+
+    with pytest.raises(QueryError):
+        ai.public_sample_ai("advise", {})
