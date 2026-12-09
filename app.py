@@ -71,7 +71,10 @@ def create_app():
 
     @app.get("/healthz")
     def health():
-        return {"status": "ok"}
+        response = {"status": "ok"}
+        if revision := os.getenv("RENDER_GIT_COMMIT"):
+            response["revision"] = revision
+        return response
 
     @app.get("/")
     @app.get("/<any(styles.css, app.js):asset>")
