@@ -188,13 +188,14 @@ def _quota_retry_delay(exc: errors.APIError, backoff: float) -> float | None:
 
 def _request(models: tuple[str, ...], key: str, payload: dict, retry_delays: tuple[float, ...], *,
              system_prompt: str = SYSTEM_PROMPT, response_model: type[BaseModel] = Suggestion,
-             json_mode: bool = False, max_output_tokens: int | None = None) -> tuple[types.GenerateContentResponse, str]:
+             json_mode: bool = False, max_output_tokens: int | None = None,
+             timeout_ms: int = GEMINI_TIMEOUT_MS) -> tuple[types.GenerateContentResponse, str]:
     try:
         with genai.Client(
             api_key=key,
             vertexai=False,
             http_options=types.HttpOptions(
-                timeout=GEMINI_TIMEOUT_MS,
+                timeout=timeout_ms,
                 retry_options=types.HttpRetryOptions(attempts=1),
             ),
         ) as client:
@@ -425,7 +426,10 @@ def generate_sql(question: str, workspace: dict[str, dict], *,
 
 def public_sample_ai(action: str, payload: dict) -> GeminiResult:
     """Generate sample advice without accessing a PostgreSQL connection or workspace."""
-    models, key = _gemini_settings()
+    _, key = _gemini_settings()
+    model_name = os.getenv("OPTIMIZER_PUBLIC_GEMINI_MODEL", "gemini-3.5-flash-lite").strip()
+    if not model_name:
+        raise AdvisorError("configuration", "missing_model", "Configure the public Gemini model.")
     sample_scope = {"sample_sales": "ds_" + "0" * 32}
     payload["authorized_tables"] = {
         "sample_sales": {
@@ -440,8 +444,8 @@ def public_sample_ai(action: str, payload: dict) -> GeminiResult:
     schema = GeneratedQuery if generation else Suggestion
     prompt = GENERATOR_PROMPT if generation else SYSTEM_PROMPT
     response, model = _request(
-        models[:1], key, payload, (), system_prompt=prompt, response_model=schema,
-        json_mode=True, max_output_tokens=2048,
+        (model_name,), key, payload, (), system_prompt=prompt, response_model=schema,
+        json_mode=True, max_output_tokens=2048, timeout_ms=30000,
     )
     result = _parse_json(response, GeneratedQuery) if generation else _parse_response(response)
     if generation:
