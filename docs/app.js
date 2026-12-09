@@ -15,16 +15,25 @@ let pending = false;
 const onPages = location.hostname.endsWith(".github.io");
 const browserMode = onPages;
 let sampleWorker;
-let browserState = { upload_configured: false, tables: {}, relationships: [], results: [] };
+let browserState = { upload_configured: true, tables: {}, relationships: [], results: [] };
+const browserFiles = new Map();
 
-function runInBrowser(action, body = {}) {
-  if (!sampleWorker) sampleWorker = new Worker("./sample-worker.js", { type: "module" });
+async function runInBrowser(action, body = {}) {
+  if (!sampleWorker) {
+    sampleWorker = new Worker("./sample-worker.js?v=6", { type: "module" });
+    if (Object.hasOwn(browserState.tables, "sample_sales")) await sendWorkerRequest("sample");
+    for (const [name, file] of browserFiles) await sendWorkerRequest("import", { name, file });
+  }
+  return sendWorkerRequest(action, body);
+}
+
+function sendWorkerRequest(action, body = {}) {
   const worker = sampleWorker;
   return new Promise((resolve, reject) => {
     const timeout = setTimeout(() => {
       worker.terminate();
       sampleWorker = null;
-      reject(new Error("The sample operation timed out. Try again or use a narrower query."));
+      reject(new Error("The database operation timed out. Try again or use a narrower query."));
     }, 30000);
     worker.onmessage = ({ data }) => {
       clearTimeout(timeout);
@@ -110,7 +119,20 @@ async function askPublicGemini(action, body) {
 async function operate(action, body) {
   if (!browserMode) return request(action, body);
   if (action === "sample") {
-    browserState = { ...browserState, tables: { sample_sales: await runInBrowser(action) }, results: [] };
+    browserState = { ...browserState, tables: { ...browserState.tables, sample_sales: await runInBrowser(action) }, results: [] };
+  } else if (action === "inspect") {
+    return runInBrowser(action, body);
+  } else if (action === "import") {
+    if (Object.hasOwn(browserState.tables, body.name)) throw new Error("That table name is already in this workspace.");
+    const dataset = await runInBrowser(action, body);
+    browserFiles.set(body.name, body.file);
+    browserState = { ...browserState, tables: { ...browserState.tables, [body.name]: dataset }, results: [] };
+  } else if (action === "delete") {
+    await runInBrowser(action, body);
+    browserFiles.delete(body.name);
+    const tables = { ...browserState.tables };
+    delete tables[body.name];
+    browserState = { ...browserState, tables, results: [] };
   } else if (action === "compare") {
     browserState = { ...browserState, results: await runInBrowser(action, body), suggestion: null, trial: null };
   } else if (action === "generate") {
@@ -179,6 +201,18 @@ function updateEditorButtons() {
   byId("remove").disabled = count <= 2;
 }
 
+function tableSql(name) {
+  return browserMode && name !== "sample_sales" ? `"${name}"` : name;
+}
+
+function browserRelationships(tables) {
+  const datasets = Object.entries(tables);
+  return datasets.flatMap(([left, dataset], index) => datasets.slice(index + 1)
+    .flatMap(([right, other]) => dataset.columns
+      .filter(([column, type]) => other.columns.some(([key, otherType]) => column === key && type === otherType))
+      .map(([column, type]) => ({ left_table: left, right_table: right, column, type }))));
+}
+
 function openDataset(name) {
   if (!Object.hasOwn(workspace, name)) return;
   if (activeDataset !== name) {
@@ -212,7 +246,10 @@ function update(data) {
   const hasSample = workspace.sample_sales?.label === "Sample sales";
   const sampleAvailable = !Object.hasOwn(workspace, "sample_sales");
   byId("include-sample-label").hidden = browserMode;
-  byId("uploaded-datasets").hidden = browserMode;
+  byId("uploaded-datasets").hidden = false;
+  const localUpload = browserMode && activeDataset !== "sample_sales";
+  byId("generator").hidden = localUpload;
+  byId("csv-ai-note").hidden = !localUpload;
   byId("browser-note").hidden = !browserMode;
   sample.disabled = !hasSample && ((!browserMode && !uploadConfigured) || !sampleAvailable);
   byId("sample-note").hidden = browserMode || hasSample || (uploadConfigured && sampleAvailable);
@@ -227,7 +264,9 @@ function update(data) {
   byId("choose-dataset").hidden = !uploaded.length;
   byId("uploaded-empty").hidden = Boolean(uploaded.length);
   byId("upload-help").textContent = uploadConfigured
-    ? "Import CSV files up to 10 MB, 50,000 rows, and 50 columns each."
+    ? (browserMode
+      ? "CSV files stay in this browser tab until you reload or close it. Limits per file are 10 MB, 50,000 rows, and 50 columns."
+      : "Import CSV files up to 10 MB, 50,000 rows, and 50 columns each.")
     : "Set UPLOAD_DATABASE_URL on the backend to enable dataset imports.";
   if (membershipChanged) {
     byId("draft").hidden = true;
@@ -240,8 +279,8 @@ function update(data) {
     byId("queries").replaceChildren();
     showBenchmark = false;
   } else if (!byId("queries").children.length) {
-    addEditor(`SELECT * FROM ${activeDataset} LIMIT 100`);
-    addEditor(`SELECT * FROM ${activeDataset} ORDER BY 1 LIMIT 100`);
+    addEditor(`SELECT * FROM ${tableSql(activeDataset)} LIMIT 100`);
+    addEditor(`SELECT * FROM ${tableSql(activeDataset)} ORDER BY 1 LIMIT 100`);
   }
 
   const tables = byId("tables");
@@ -268,10 +307,10 @@ function update(data) {
       })));
     }
     panel.append(preview);
-    if (!browserMode) panel.append(button(`Delete ${name}`, () => {
-      if (window.confirm(`Delete ${name} from PostgreSQL?`)) {
+    if (!browserMode || name !== "sample_sales") panel.append(button(`Delete ${name}`, () => {
+      if (window.confirm(`Remove ${name} from this workspace?`)) {
         task("Deleting table…", async () => {
-          update(await request("delete", { name, confirmed: true }));
+          update(await operate("delete", { name, confirmed: true }));
         });
       }
     }));
@@ -279,13 +318,13 @@ function update(data) {
   }
   if (names.includes(selected)) sampleSelect.value = selected;
   byId("relationships").hidden = names.length < 2;
-  const joins = data.relationships;
+  const joins = browserMode ? browserRelationships(workspace) : data.relationships;
   byId("join-table").replaceChildren(joins.length ? recordTable(joins) : element("p", "No columns share a name and type."));
   const match = joins[0];
   const key = match && `"${match.column.replaceAll('"', '""')}"`;
   byId("join-example").hidden = !match;
   byId("join-example").textContent = match
-    ? `SELECT * FROM ${match.left_table} AS a\nJOIN ${match.right_table} AS b ON a.${key} = b.${key}\nLIMIT 10`
+    ? `SELECT * FROM ${tableSql(match.left_table)} AS a\nJOIN ${tableSql(match.right_table)} AS b ON a.${key} = b.${key}\nLIMIT 10`
     : "";
   renderResults(showBenchmark ? data : { results: [] });
 }
@@ -293,7 +332,7 @@ function update(data) {
 function renderResults(data) {
   const results = data.results;
   byId("benchmark").hidden = !results.length;
-  byId("advisor").hidden = !results.length;
+  byId("advisor").hidden = !results.length || (browserMode && activeDataset !== "sample_sales");
   const target = byId("results");
   const proposal = byId("suggestion");
   target.replaceChildren();
@@ -363,14 +402,14 @@ byId("files").addEventListener("change", (event) => task("Inspecting CSV files�
     panel.append(element("summary", file.name));
     uploads.append(panel);
     try {
-      const preview = await request("inspect", csvBody(file));
+      const preview = await operate("inspect", browserMode ? { file } : csvBody(file));
       const label = element("label", "Table name");
       const name = element("input");
       name.value = preview.name;
       name.maxLength = 40;
       label.append(name);
-      const importButton = button("Import into PostgreSQL", () => task("Importing dataset…", async () => {
-        update(await request("import", csvBody(file, name.value)));
+      const importButton = button(browserMode ? "Import CSV" : "Import into PostgreSQL", () => task("Importing dataset…", async () => {
+        update(await operate("import", browserMode ? { file, name: name.value } : csvBody(file, name.value)));
         byId("dataset-select").value = name.value;
         panel.remove();
       }));
@@ -403,7 +442,7 @@ byId("change-dataset").onclick = () => {
   update(dashboard);
   byId(byId("choose-dataset").hidden ? "dataset-heading" : "dataset-select").focus();
 };
-byId("add").onclick = () => addEditor(`SELECT * FROM ${activeDataset} LIMIT 100`);
+byId("add").onclick = () => addEditor(`SELECT * FROM ${tableSql(activeDataset)} LIMIT 100`);
 byId("remove").onclick = () => {
   byId("queries").lastElementChild.remove();
   updateEditorButtons();
