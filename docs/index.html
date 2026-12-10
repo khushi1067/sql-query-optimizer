@@ -5,14 +5,13 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>SQL Query Optimizer</title>
   <link rel="stylesheet" href="styles.css">
-  <script defer src="app.js?v=9"></script>
+  <script defer src="app.js?v=10"></script>
 </head>
 <body>
 <a class="skip-link" href="#main">Skip to workspace</a>
 <div class="topbar">
   <div class="topbar-inner">
     <a class="brand" href="./"><span class="brand-mark" aria-hidden="true">›_</span> SQL Optimizer</a>
-    <a id="private-workspace" hidden>Private workspace</a>
     <a id="workspace-link" href="#workspace" hidden>Workspace</a>
   </div>
 </div>
@@ -101,7 +100,7 @@
           </form>
           <div id="suggestion"></div>
         </section>
-        <p id="browser-ai-note" hidden>Open the private workspace to generate or optimize SQL with Claude.</p>
+        <p id="browser-ai-note" hidden>Claude is available on the sample dataset. Uploaded CSVs stay in your browser.</p>
         <section id="generator">
           <h2>AI SQL generator</h2>
           <p>Claude receives your question, table schemas, row counts, and suggested join keys.</p>

@@ -4,8 +4,11 @@ from __future__ import annotations
 import hmac
 import json
 import os
+from collections import deque
+from math import isfinite
 from pathlib import Path
 from threading import Lock
+from time import monotonic
 
 from flask import Flask, Response, jsonify, request, send_from_directory
 from psycopg import Error as DatabaseError, errors, sql
@@ -28,6 +31,8 @@ def create_app():
     if not token:
         app.config["TRUSTED_HOSTS"] = ["127.0.0.1", "localhost", "[::1]"]
 
+    public_calls = deque()
+    public_lock = Lock()
     workspace = {}
     state = {}
     lock = Lock()
@@ -43,6 +48,10 @@ def create_app():
             return "", 204
         if request.headers.get("X-Optimizer-Client") != "1":
             return {"error": "Missing application request header."}, 403
+        if request.endpoint == "public_sample_ai":
+            if not origin or incoming != origin:
+                return {"error": "Public Claude is unavailable from this origin."}, 403
+            return None
         authorization = request.headers.get("Authorization", "").encode()
         if token and not hmac.compare_digest(authorization, f"Bearer {token}".encode()):
             return {"error": "Enter the backend access token."}, 401
@@ -96,6 +105,57 @@ def create_app():
 
     def model_data(model):
         return {**model.model_dump(), "generated_by": model.generated_by}
+
+    @app.post("/api/public-ai/<action>")
+    def public_sample_ai(action):
+        if action not in {"generate", "advise"}:
+            return {"error": "Unknown operation."}, 404
+        if request.content_length is None or request.content_length > 24 * 1024:
+            return {"error": "This Claude request is too large."}, 413
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict):
+            return {"error": "Send a JSON object."}, 400
+        if action == "generate":
+            question = body.get("question")
+            if not isinstance(question, str) or not 1 <= len(question.strip()) <= 2000:
+                return {"error": "Enter a question up to 2,000 characters."}, 400
+            payload = {"question": question.strip()}
+        else:
+            if body.get("consent") is not True:
+                return {"error": "Consent is required before sharing benchmark SQL with Claude."}, 400
+            benchmarks = body.get("benchmarks")
+            if not isinstance(benchmarks, list) or not 2 <= len(benchmarks) <= 5:
+                return {"error": "Compare 2 to 5 sample queries first."}, 400
+            measurements = []
+            for entry in benchmarks:
+                if not isinstance(entry, dict):
+                    return {"error": "Invalid benchmark measurement."}, 400
+                statement, median = entry.get("sql"), entry.get("median_ms")
+                if (not isinstance(statement, str) or not 1 <= len(statement) <= 4000
+                        or type(median) not in (int, float) or not 0 <= median <= 30000 or not isfinite(median)):
+                    return {"error": "Use sample queries up to 4,000 characters with valid benchmark timings."}, 400
+                try:
+                    checked = query.validate_sql(statement, ai.SAMPLE_SCOPE)
+                except query.QueryError:
+                    return {"error": "Use read-only sample queries for the advisor."}, 400
+                measurements.append({"sql": checked, "median_ms": median})
+            payload = {"best_sql": min(measurements, key=lambda item: item["median_ms"])["sql"],
+                       "measurements": measurements}
+        with public_lock:
+            now = monotonic()
+            while public_calls and now - public_calls[0] >= 86400:
+                public_calls.popleft()
+            if len(public_calls) >= 30 or sum(now - called < 60 for called in public_calls) >= 4:
+                return {"error": "Public Claude has reached its shared usage limit. Try again later."}, 429
+            public_calls.append(now)
+        try:
+            return model_data(ai.public_sample_ai(action, payload))
+        except ai.AdvisorError as exc:
+            if exc.stage == "configuration":
+                return {"error": "The hosted Claude API is awaiting setup."}, 503
+            return {"error": str(exc)}, 502
+        except query.QueryError:
+            return {"error": "Claude did not return a read-only sample query. Try again."}, 502
 
     def table_rows(name):
         with db.read_connection() as conn, conn.cursor(row_factory=dict_row) as cursor:

@@ -429,3 +429,22 @@ def test_claude_workspace_ai(monkeypatch):
         assert request.kwargs["json"]["model"] == "claude-test-model"
         assert request.kwargs["json"]["system"] == prompt
         assert "claude-test-key" not in json.dumps(request.kwargs["json"])
+
+
+def test_public_sample_claude_validates_sql_without_a_database(claude, monkeypatch):
+    from optimizer import query
+
+    read_connection = Mock(side_effect=AssertionError("Public sample should not connect to PostgreSQL"))
+    monkeypatch.setattr(query, "read_connection", read_connection)
+    sql = "SELECT region FROM sample_sales"
+    claude.side_effect = [
+        response(json.dumps({**GENERATED, "generated_sql": sql, "tables_used": ["sample_sales"]})),
+        response(json.dumps({**SUGGESTION, "optimized_sql": sql})),
+        response(json.dumps({**SUGGESTION, "optimized_sql": "SELECT id FROM customers"})),
+    ]
+    assert ai.public_sample_ai("generate", {"question": "List regions"}).generated_sql == sql
+    assert ai.public_sample_ai("advise", {"best_sql": sql}).optimized_sql == sql
+    with pytest.raises(query.QueryError):
+        ai.public_sample_ai("advise", {"best_sql": sql})
+    assert claude.call_args.kwargs["json"]["max_tokens"] == 2048
+    read_connection.assert_not_called()

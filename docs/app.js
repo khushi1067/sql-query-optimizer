@@ -15,7 +15,7 @@ let pending = false;
 const onPages = location.hostname.endsWith(".github.io");
 const browserMode = onPages;
 let sampleWorker;
-let browserState = { upload_configured: true, tables: {}, relationships: [], results: [] };
+let browserState = { upload_configured: true, tables: {}, relationships: [], results: [], suggestion: null, trial: null };
 const browserFiles = new Map();
 
 async function runInBrowser(action, body = {}) {
@@ -108,33 +108,50 @@ async function request(action, body, base = endpoint, access = token) {
 async function hostedBackendOrigin() {
   const response = await fetch("./backend.json", { cache: "no-store" });
   const { origin } = response.ok ? await response.json() : {};
-  if (!origin) throw new Error("The private workspace URL is unavailable.");
+  if (!origin) throw new Error("The hosted Claude API is unavailable.");
   const url = new URL(origin);
   if (url.protocol !== "https:" || url.origin !== origin) {
-    throw new Error("The private workspace URL is unavailable.");
+    throw new Error("The hosted Claude API is unavailable.");
   }
   return url.origin;
+}
+
+async function askClaude(action, body) {
+  return request(`public-ai/${action}`, body, await hostedBackendOrigin(), "");
 }
 
 async function operate(action, body) {
   if (!browserMode) return request(action, body);
   if (action === "sample") {
-    browserState = { ...browserState, tables: { ...browserState.tables, sample_sales: await runInBrowser(action) }, results: [] };
+    browserState = { ...browserState, tables: { ...browserState.tables, sample_sales: await runInBrowser(action) }, results: [], suggestion: null, trial: null };
   } else if (action === "inspect") {
     return runInBrowser(action, body);
   } else if (action === "import") {
     if (Object.hasOwn(browserState.tables, body.name)) throw new Error("That table name is already in this workspace.");
     const dataset = await runInBrowser(action, body);
     browserFiles.set(body.name, body.file);
-    browserState = { ...browserState, tables: { ...browserState.tables, [body.name]: dataset }, results: [] };
+    browserState = { ...browserState, tables: { ...browserState.tables, [body.name]: dataset }, results: [], suggestion: null, trial: null };
   } else if (action === "delete") {
     await runInBrowser(action, body);
     browserFiles.delete(body.name);
     const tables = { ...browserState.tables };
     delete tables[body.name];
-    browserState = { ...browserState, tables, results: [] };
+    browserState = { ...browserState, tables, results: [], suggestion: null, trial: null };
   } else if (action === "compare") {
-    browserState = { ...browserState, results: await runInBrowser(action, body) };
+    browserState = { ...browserState, results: await runInBrowser(action, body), suggestion: null, trial: null };
+  } else if (action === "generate") {
+    return askClaude(action, { question: body.question });
+  } else if (action === "run") {
+    return runInBrowser(action, body);
+  } else if (action === "advise") {
+    const benchmarks = browserState.results.map(({ sql, median_ms }) => ({ sql, median_ms }));
+    const suggestion = await askClaude(action, { benchmarks, consent: body.consent });
+    browserState = { ...browserState, suggestion, trial: null };
+  } else if (action === "trial") {
+    const baseline = browserState.results.reduce((best, result) => result.median_ms < best.median_ms ? result : best);
+    const queries = [baseline.sql, browserState.suggestion.optimized_sql];
+    const trial = await runInBrowser("compare", { queries, runs: 5 });
+    browserState = { ...browserState, trial };
   } else if (action === "report") {
     const report = element("main");
     report.append(element("h1", "SQL Query Optimizer"),
@@ -147,7 +164,7 @@ async function operate(action, body) {
     return new Blob([`<!doctype html><meta charset="utf-8"><title>SQL benchmark report</title>${report.outerHTML}`],
       { type: "text/html" });
   } else {
-    throw new Error("Connect a private workspace to use this feature.");
+    throw new Error("This operation is unavailable in the browser workspace.");
   }
   return browserState;
 }
@@ -163,7 +180,7 @@ async function task(message, run) {
     status.textContent = "";
   } catch (error) {
     status.className = "error";
-    status.textContent = error instanceof TypeError ? "Could not reach the backend. Check its URL and allowed frontend origin." : error.message;
+    status.textContent = error instanceof TypeError ? "Could not reach the backend. Try again in a moment." : error.message;
     status.focus();
   } finally {
     pending = false;
@@ -234,8 +251,9 @@ function update(data) {
   const sampleAvailable = !Object.hasOwn(workspace, "sample_sales");
   byId("include-sample-label").hidden = browserMode;
   byId("uploaded-datasets").hidden = false;
-  byId("generator").hidden = browserMode;
-  byId("browser-ai-note").hidden = !browserMode;
+  const browserCsv = browserMode && activeDataset !== "sample_sales";
+  byId("generator").hidden = browserCsv;
+  byId("browser-ai-note").hidden = !browserCsv;
   byId("browser-note").hidden = !browserMode;
   sample.disabled = !hasSample && ((!browserMode && !uploadConfigured) || !sampleAvailable);
   byId("sample-note").hidden = browserMode || hasSample || (uploadConfigured && sampleAvailable);
@@ -318,7 +336,7 @@ function update(data) {
 function renderResults(data) {
   const results = data.results;
   byId("benchmark").hidden = !results.length;
-  byId("advisor").hidden = !results.length || browserMode;
+  byId("advisor").hidden = !results.length || (browserMode && activeDataset !== "sample_sales");
   const target = byId("results");
   const proposal = byId("suggestion");
   target.replaceChildren();
@@ -501,13 +519,6 @@ function connect(base, access) {
 
 if (onPages) {
   connection.remove();
-  hostedBackendOrigin().then((origin) => {
-    const link = byId("private-workspace");
-    link.href = origin;
-    link.hidden = false;
-  }).catch(() => {
-    // Browser-local features remain available without a hosted backend.
-  });
   update(browserState);
   application.hidden = false;
 } else {

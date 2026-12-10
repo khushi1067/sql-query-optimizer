@@ -4,6 +4,7 @@ import json
 import logging
 import os
 import re
+from collections.abc import Callable
 from typing import TypeVar
 
 import httpx2
@@ -19,6 +20,16 @@ logger = logging.getLogger(__name__)
 
 MAX_PLAN_NODES = 24
 MAX_JOIN_HINTS = 25
+SAMPLE_SCOPE = {"sample_sales": "ds_" + "0" * 32}
+SAMPLE_TABLES = {
+    "sample_sales": {
+        "rows": 5000,
+        "columns": [
+            ("order_id", "INTEGER"), ("order_date", "DATE"), ("region", "TEXT"),
+            ("category", "TEXT"), ("quantity", "INTEGER"), ("unit_price", "NUMERIC"),
+        ],
+    },
+}
 
 
 class AdvisorError(Exception):
@@ -104,7 +115,7 @@ def _json_prompt(payload: dict, response_model: type[BaseModel]) -> str:
 
 
 def _request_claude(payload: dict, system_prompt: str,
-                    response_model: type[BaseModel]) -> tuple[str, str]:
+                    response_model: type[BaseModel], *, max_tokens: int = 4096) -> tuple[str, str]:
     key = os.getenv("ANTHROPIC_API_KEY", "").strip()
     if not key:
         raise AdvisorError("configuration", "missing_key", "Set ANTHROPIC_API_KEY and restart the server.")
@@ -115,7 +126,7 @@ def _request_claude(payload: dict, system_prompt: str,
             headers={"x-api-key": key, "anthropic-version": "2023-06-01"},
             json={
                 "model": model,
-                "max_tokens": 4096,
+                "max_tokens": max_tokens,
                 "system": system_prompt,
                 "messages": [{"role": "user", "content": _json_prompt(payload, response_model)}],
             },
@@ -277,14 +288,36 @@ def generate_sql(question: str, workspace: dict[str, dict]) -> GeneratedQuery:
         "allowed_functions": sorted(SAFE_FUNCTIONS),
     }
     response, used_model = _request_claude(payload, GENERATOR_PROMPT, GeneratedQuery)
+    tables = {name: dataset["table"] for name, dataset in workspace.items()}
+    return _generated_result(response, used_model, lambda sql: check_generator_sql(sql, tables))
+
+
+def _generated_result(response: str, used_model: str, check_sql: Callable[[str], tuple[str, set[str]]]) -> GeneratedQuery:
     generated = _parse_json(response, GeneratedQuery)
     generated._generated_by = used_model
     if not generated.generated_sql:
         if generated.warnings and not generated.tables_used:
             return generated
         raise AdvisorError("response_parsing", "missing_sql", "Claude returned neither SQL nor a clarification.")
-    tables = {name: dataset["table"] for name, dataset in workspace.items()}
-    checked, references = check_generator_sql(generated.generated_sql, tables)
+    checked, references = check_sql(generated.generated_sql)
     if set(generated.tables_used) != references:
         raise AdvisorError("validation", "invalid_tables_used", "Claude's table list does not match its SQL. Try again.")
     return generated.model_copy(update={"generated_sql": checked, "tables_used": sorted(references)})
+
+
+
+def public_sample_ai(action: str, payload: dict) -> AIResult:
+    context = {**payload, "authorized_tables": SAMPLE_TABLES}
+    if action == "generate":
+        context["allowed_functions"] = sorted(SAFE_FUNCTIONS)
+        response, model = _request_claude(context, GENERATOR_PROMPT, GeneratedQuery, max_tokens=2048)
+        return _generated_result(
+            response, model, lambda sql: (validate_sql(sql, SAMPLE_SCOPE), set(SAMPLE_SCOPE)),
+        )
+
+    response, model = _request_claude(context, SYSTEM_PROMPT, Suggestion, max_tokens=2048)
+    proposal = _parse_response(response)
+    proposal._generated_by = model
+    if proposal.no_safe_optimization:
+        return proposal.model_copy(update={"optimized_sql": ""})
+    return proposal.model_copy(update={"optimized_sql": validate_sql(proposal.optimized_sql, SAMPLE_SCOPE)})
