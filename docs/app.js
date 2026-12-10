@@ -106,18 +106,14 @@ async function request(action, body, base = endpoint, access = token) {
 }
 
 async function hostedBackendOrigin() {
-  const response = await fetch("./public-ai.json", { cache: "no-store" });
+  const response = await fetch("./backend.json", { cache: "no-store" });
   const { origin } = response.ok ? await response.json() : {};
-  if (!origin) throw new Error("Public Gemini is awaiting server setup.");
+  if (!origin) throw new Error("The private workspace URL is unavailable.");
   const url = new URL(origin);
   if (url.protocol !== "https:" || url.origin !== origin) {
-    throw new Error("Public Gemini is awaiting server setup.");
+    throw new Error("The private workspace URL is unavailable.");
   }
   return url.origin;
-}
-
-async function askPublicGemini(action, body) {
-  return request(`public-ai/${action}`, body, await hostedBackendOrigin(), "");
 }
 
 async function operate(action, body) {
@@ -138,20 +134,7 @@ async function operate(action, body) {
     delete tables[body.name];
     browserState = { ...browserState, tables, results: [] };
   } else if (action === "compare") {
-    browserState = { ...browserState, results: await runInBrowser(action, body), suggestion: null, trial: null };
-  } else if (action === "generate") {
-    return askPublicGemini(action, { question: body.question });
-  } else if (action === "run") {
-    return runInBrowser(action, body);
-  } else if (action === "advise") {
-    if (!body.consent) throw new Error("Consent is required to share benchmark context with Gemini.");
-    const benchmarks = browserState.results.map(({ sql, median_ms }) => ({ sql, median_ms }));
-    const suggestion = await askPublicGemini(action, { benchmarks, consent: body.consent });
-    browserState = { ...browserState, suggestion, trial: null };
-  } else if (action === "trial") {
-    const baseline = browserState.results.reduce((best, result) => result.median_ms < best.median_ms ? result : best);
-    const trial = await runInBrowser("compare", { queries: [baseline.sql, browserState.suggestion.optimized_sql], runs: 5 });
-    browserState = { ...browserState, trial };
+    browserState = { ...browserState, results: await runInBrowser(action, body) };
   } else if (action === "report") {
     const report = element("main");
     report.append(element("h1", "SQL Query Optimizer"),
@@ -238,9 +221,6 @@ function update(data) {
   const previous = Object.keys(workspace);
   workspace = data.tables;
   uploadConfigured = data.upload_configured;
-  const provider = browserMode ? "Gemini" : (data.ai_provider || "Gemini");
-  byId("advisor-provider").textContent = provider === "Gemini" ? "Google Gemini" : provider;
-  byId("generator-provider").textContent = provider;
   const names = Object.keys(workspace);
   const membershipChanged = previous.join(",") !== names.join(",");
   if (!names.includes(activeDataset)) activeDataset = null;
@@ -254,9 +234,8 @@ function update(data) {
   const sampleAvailable = !Object.hasOwn(workspace, "sample_sales");
   byId("include-sample-label").hidden = browserMode;
   byId("uploaded-datasets").hidden = false;
-  const localUpload = browserMode && activeDataset !== "sample_sales";
-  byId("generator").hidden = localUpload;
-  byId("csv-ai-note").hidden = !localUpload;
+  byId("generator").hidden = browserMode;
+  byId("browser-ai-note").hidden = !browserMode;
   byId("browser-note").hidden = !browserMode;
   sample.disabled = !hasSample && ((!browserMode && !uploadConfigured) || !sampleAvailable);
   byId("sample-note").hidden = browserMode || hasSample || (uploadConfigured && sampleAvailable);
@@ -339,7 +318,7 @@ function update(data) {
 function renderResults(data) {
   const results = data.results;
   byId("benchmark").hidden = !results.length;
-  byId("advisor").hidden = !results.length || (browserMode && activeDataset !== "sample_sales");
+  byId("advisor").hidden = !results.length || browserMode;
   const target = byId("results");
   const proposal = byId("suggestion");
   target.replaceChildren();

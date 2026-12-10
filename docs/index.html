@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>SQL Query Optimizer</title>
   <link rel="stylesheet" href="styles.css">
-  <script defer src="app.js?v=8"></script>
+  <script defer src="app.js?v=9"></script>
 </head>
 <body>
 <a class="skip-link" href="#main">Skip to workspace</a>
@@ -94,17 +94,17 @@
         <section id="advisor" hidden>
           <h2>AI optimization advisor</h2>
           <form id="advise-form">
-            <label class="check"><input id="consent" type="checkbox" required> Share benchmark SQL, schemas, and performance metadata with <span id="advisor-provider">Google Gemini</span></label>
+            <label class="check"><input id="consent" type="checkbox" required> Share benchmark SQL, schemas, and performance metadata with Claude</label>
             <label class="check" id="include-sample-label"><input id="include-sample" type="checkbox"> Also share up to 10 rows</label>
             <label id="sample-label" hidden>Sample table <select id="sample-table"></select></label>
             <button>Ask AI to optimize</button>
           </form>
           <div id="suggestion"></div>
         </section>
-        <p id="csv-ai-note" hidden>Gemini is available for the sample dataset. Uploaded CSVs stay in your browser.</p>
+        <p id="browser-ai-note" hidden>Open the private workspace to generate or optimize SQL with Claude.</p>
         <section id="generator">
           <h2>AI SQL generator</h2>
-          <p><span id="generator-provider">Gemini</span> receives your question, table schemas, row counts, and suggested join keys.</p>
+          <p>Claude receives your question, table schemas, row counts, and suggested join keys.</p>
           <form id="generate-form" class="actions">
             <label class="grow">Describe your query <input id="question" required maxlength="2000" placeholder="Which region had the highest sales?"></label>
             <button>Generate SQL</button>

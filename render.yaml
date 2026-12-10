@@ -9,12 +9,8 @@ services:
     envVars:
       - key: PYTHON_VERSION
         value: 3.13.5
-      - key: OPTIMIZER_PUBLIC_AI
-        value: "true"
-      - key: GEMINI_API_KEY
+      - key: ANTHROPIC_API_KEY
         sync: false
-      - key: GEMINI_MODEL
-        value: gemini-3.8-flash
       - key: OPTIMIZER_FRONTEND_ORIGIN
         value: https://khushi1067.github.io
       - key: OPTIMIZER_ACCESS_TOKEN
