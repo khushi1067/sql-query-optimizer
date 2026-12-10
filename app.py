@@ -89,6 +89,7 @@ def create_app():
 
     def snapshot():
         return {
+            "ai_provider": ai.workspace_provider(),
             "upload_configured": bool(config.uploader_url()),
             "tables": {
                 name: {"columns": dataset["columns"], "rows": dataset["rows"], "preview": frame_preview(dataset.get("preview")),
@@ -239,7 +240,7 @@ def create_app():
         best = min(results, key=lambda result: result["median_ms"])
         if action == "advise":
             if body.get("consent") is not True:
-                raise query.QueryError("Consent is required to share benchmark context with Gemini.")
+                raise query.QueryError(f"Consent is required to share benchmark context with {ai.workspace_provider()}.")
             sample = body.get("sample")
             samples = None
             if sample is not None:

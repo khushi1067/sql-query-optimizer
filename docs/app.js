@@ -105,7 +105,7 @@ async function request(action, body, base = endpoint, access = token) {
   return action === "report" ? response.blob() : response.json();
 }
 
-async function askPublicGemini(action, body) {
+async function hostedBackendOrigin() {
   const response = await fetch("./public-ai.json", { cache: "no-store" });
   const { origin } = response.ok ? await response.json() : {};
   if (!origin) throw new Error("Public Gemini is awaiting server setup.");
@@ -113,7 +113,11 @@ async function askPublicGemini(action, body) {
   if (url.protocol !== "https:" || url.origin !== origin) {
     throw new Error("Public Gemini is awaiting server setup.");
   }
-  return request(`public-ai/${action}`, body, origin, "");
+  return url.origin;
+}
+
+async function askPublicGemini(action, body) {
+  return request(`public-ai/${action}`, body, await hostedBackendOrigin(), "");
 }
 
 async function operate(action, body) {
@@ -234,6 +238,9 @@ function update(data) {
   const previous = Object.keys(workspace);
   workspace = data.tables;
   uploadConfigured = data.upload_configured;
+  const provider = browserMode ? "Gemini" : (data.ai_provider || "Gemini");
+  byId("advisor-provider").textContent = provider === "Gemini" ? "Google Gemini" : provider;
+  byId("generator-provider").textContent = provider;
   const names = Object.keys(workspace);
   const membershipChanged = previous.join(",") !== names.join(",");
   if (!names.includes(activeDataset)) activeDataset = null;
@@ -515,6 +522,13 @@ function connect(base, access) {
 
 if (onPages) {
   connection.remove();
+  hostedBackendOrigin().then((origin) => {
+    const link = byId("private-workspace");
+    link.href = origin;
+    link.hidden = false;
+  }).catch(() => {
+    // Browser-local features remain available without a hosted backend.
+  });
   update(browserState);
   application.hidden = false;
 } else {

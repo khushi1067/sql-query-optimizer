@@ -8,7 +8,7 @@ A **lightweight HTML, CSS, and JavaScript interface with a Flask backend** that 
 - Built-in fictional sales dataset with 5,000 orders and editable starter queries
 - Five-run, alternating-order PostgreSQL benchmarking with median, min/max, planning time and buffer statistics
 - Execution-plan tree inspection and conservative performance insights
-- AI suggestion (Google Gemini API) informed by SQL, schema, execution-plan nodes and real timings
+- AI suggestion (Claude or Gemini API) informed by SQL, schema, execution-plan nodes and real timings
 - Explicit consent before sharing SQL/metadata; optional sample rows, off by default
 - Benchmark the AI suggestion before accepting any improvement claim
 - Download standalone HTML comparison report
@@ -33,9 +33,11 @@ A **lightweight HTML, CSS, and JavaScript interface with a Flask backend** that 
 
    This creates `optimizer_reader` and `optimizer_uploader` roles, dedicated `optimizer_data` schema, and appends the separate URLs to `.env`. The provisioning command will abort rather than overwrite a pre-existing role. After successful provisioning remove `ADMIN_DATABASE_URL` from `.env` and store owner credentials in a secure password manager.
 
-4. Optional: set `GEMINI_API_KEY` and `GEMINI_MODEL` in `.env` for AI suggestions. Use a text-generation model. The advisor asks for JSON in the text response and validates it locally.
+4. For Claude SQL generation and optimization, set `ANTHROPIC_API_KEY` in your local `.env`. The default model is `claude-sonnet-5-5`. Set `ANTHROPIC_MODEL` to use a different model available to your key. Keep the key in the backend environment.
 
-   The app loads `.env` from the project directory and keeps values already exported in the launching shell. Restart the backend after changing `.env`. The generator and optimization advisor try `GEMINI_MODEL` first. Optionally set `GEMINI_FALLBACK_MODELS` to an ordered, comma-separated list of models available to your key. A fallback is used only after retries for HTTP 500 or 503. HTTP 429 stays on the current model and follows Google's retry guidance within a short wait limit. The dashboard identifies the responding model or shows a sanitized failure stage.
+   When `ANTHROPIC_API_KEY` is empty, the workspace uses `GEMINI_API_KEY` and `GEMINI_MODEL`. The app validates the model's JSON response and returned SQL locally.
+
+   The app loads `.env` from the project directory and keeps values already exported in the launching shell. Restart the backend after changing `.env`. When using Gemini, the generator and optimization advisor try `GEMINI_MODEL` first. Optionally set `GEMINI_FALLBACK_MODELS` to an ordered, comma-separated list of models available to your key. A fallback is used only after retries for HTTP 500 or 503. HTTP 429 stays on the current model and follows Google's retry guidance within a short wait limit. The dashboard identifies the responding model or shows a sanitized failure stage.
 
 5. Run:
 
@@ -53,9 +55,9 @@ A **lightweight HTML, CSS, and JavaScript interface with a Flask backend** that 
 
 ## GitHub Pages deployment
 
-GitHub Pages serves the frontend files in `docs/`. On the public page, **Use Sample Data** runs PostgreSQL in your browser with PGlite and supports real sample benchmarks, execution plans, and report downloads. Each browser keeps its own temporary database. Under **Uploaded datasets**, visitors can import CSVs, preview columns, benchmark queries, and download reports. CSVs stay in the browser tab and clear on reload. With public Gemini enabled, visitors can use the SQL generator and optimization advisor on the built-in sample without entering a key. For CSV uploads, hosted PostgreSQL benchmarks, and server-configured Gemini, operators open the private Flask application directly.
+GitHub Pages serves the frontend files in `docs/`. On the public page, **Use Sample Data** runs PostgreSQL in your browser with PGlite and supports real sample benchmarks, execution plans, and report downloads. Each browser keeps its own temporary database. Under **Uploaded datasets**, visitors can import CSVs, preview columns, benchmark queries, and download reports. CSVs stay in the browser tab and clear on reload. With public Gemini enabled, visitors can use the SQL generator and optimization advisor on the built-in sample without entering a key. Use **Private workspace** to open the hosted Flask application for server-side CSV uploads, PostgreSQL benchmarks, and Claude or Gemini.
 
-To deploy on Render, [create a Blueprint from this repository](https://render.com/deploy?repo=https%3A%2F%2Fgithub.com%2Fkhushi1067%2Fsql-query-optimizer). Select the Free instance and enter a Gemini API key from a Google project with billing disabled as `GEMINI_API_KEY`. The public sample and Gemini workflows need no hosted database. For private CSV uploads, add `READONLY_DATABASE_URL` and `UPLOAD_DATABASE_URL` under the Render service’s Environment settings. Put the service's verified HTTPS origin in `docs/public-ai.json` and push to publish the connection. This file contains only the public origin. For private workspaces, open the Render service URL directly and use the generated `OPTIMIZER_ACCESS_TOKEN` from Render's Environment page. Public Gemini defaults to the free-tier Gemini 3.5 Flash-Lite model. Public Gemini is limited to 4 requests per minute and 30 per rolling day per server process. The counters reset when the process restarts.
+To deploy on Render, [create a Blueprint from this repository](https://render.com/deploy?repo=https%3A%2F%2Fgithub.com%2Fkhushi1067%2Fsql-query-optimizer). Select the Free instance and enter a Gemini API key from a Google project with billing disabled as `GEMINI_API_KEY`. The public sample and Gemini workflows need no hosted database. For private CSV uploads, add `READONLY_DATABASE_URL` and `UPLOAD_DATABASE_URL` under the Render service’s Environment settings. Put the service's verified HTTPS origin in `docs/public-ai.json` and push to publish the connection. This file contains only the public origin. For private workspaces, open the Render service URL directly and use the generated `OPTIMIZER_ACCESS_TOKEN` from Render's Environment page. To enable Claude for the private workspace, add `ANTHROPIC_API_KEY` under the existing Render service’s Environment settings and save and deploy. The key stays on Render. Public Gemini defaults to the free-tier Gemini 3.5 Flash-Lite model. Public Gemini is limited to 4 requests per minute and 30 per rolling day per server process. The counters reset when the process restarts.
 
 For a manual deployment on another Python host:
 
@@ -65,7 +67,7 @@ For a manual deployment on another Python host:
    waitress-serve --listen=0.0.0.0:${PORT:-8000} app:app
    ```
 
-2. Set `READONLY_DATABASE_URL`, `UPLOAD_DATABASE_URL`, and any Gemini settings as backend secrets. Also set `OPTIMIZER_ACCESS_TOKEN` to a long random value and `OPTIMIZER_FRONTEND_ORIGIN` to `https://khushi1067.github.io` (or the origin of your Pages site). The origin excludes the repository path. Configure these before exposing the backend. Keep these values out of Git and the Pages files.
+2. Set `READONLY_DATABASE_URL`, `UPLOAD_DATABASE_URL`, and your AI credentials as backend secrets. The public sample AI endpoint uses Gemini settings. Also set `OPTIMIZER_ACCESS_TOKEN` to a long random value and `OPTIMIZER_FRONTEND_ORIGIN` to `https://khushi1067.github.io` (or the origin of your Pages site). The origin excludes the repository path. Configure these before exposing the backend. Keep these values out of Git and the Pages files.
 3. In the GitHub repository, open **Settings → Pages**. Choose **Deploy from a branch**, select **main** and **/docs**, then save. Once published, open [the project on GitHub Pages](https://khushi1067.github.io/sql-query-optimizer/) to use the public sample. To access private datasets, operators open the backend URL directly and sign in there.
 
 The backend has one in-memory workspace shared by anyone with its access token. Use one process, share the token only with trusted operators, and expect the workspace to reset on restart. Imported PostgreSQL tables persist until explicitly deleted. Public visitors can open the Pages frontend, while backend operations require the access token.
@@ -87,7 +89,7 @@ GROUP BY c.customer_id;
 
 Enter two or more queries and click **Analyze and compare**. PostgreSQL plan summaries identify join operators and their join types. To get a rewrite, consent to sharing benchmark and schema metadata, click **Ask AI to optimize**, then use **Test AI Query** to measure it before downloading the HTML report.
 
-Use **AI SQL Generator** to draft a query in English. Gemini receives the question and workspace schema metadata. The app checks the returned SQL and binds its names using PostgreSQL's parse step without running the query. Review the assumptions and edit the draft in its own SQL editor. **Copy SQL** copies the current text. **Run Generated Query** explicitly executes the draft through the restricted reader and displays up to 100 rows in a separate preview. The generator leaves the comparison editors, benchmarks, and optimization advisor state alone.
+Use **AI SQL Generator** to draft a query in English. The selected AI provider receives the question and workspace schema metadata. The app checks the returned SQL and binds its names using PostgreSQL's parse step without running the query. Review the assumptions and edit the draft in its own SQL editor. **Copy SQL** copies the current text. **Run Generated Query** explicitly executes the draft through the restricted reader and displays up to 100 rows in a separate preview. The generator leaves the comparison editors, benchmarks, and optimization advisor state alone.
 
 If **Load sample sales** or **Import into PostgreSQL** is disabled, check that the project has a `.env` file with the provisioned `UPLOAD_DATABASE_URL`. The backend reads `.env` and environment variables. The `.env.example` file is a template. After updating the configuration, restart the backend.
 
@@ -100,7 +102,7 @@ flowchart TD
   B --> D[(Neon PostgreSQL: optimizer_data)]
   C --> D
   C --> E[EXPLAIN JSON metrics and report]
-  E --> F[Optional AI advisor using Google Gemini API]
+  E --> F[Optional AI advisor using Claude or Gemini]
   F --> G[Candidate SQL validation and re-benchmark]
 ```
 

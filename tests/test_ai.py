@@ -651,3 +651,41 @@ def test_public_advisor_still_rejects_unsafe_sql_with_blank_details(gemini):
 
     with pytest.raises(QueryError):
         ai.public_sample_ai("advise", {})
+
+
+def test_claude_workspace_ai(monkeypatch, gemini):
+    factory, _, _ = gemini
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "claude-test-key")
+    monkeypatch.setenv("ANTHROPIC_MODEL", "claude-test-model")
+    draft = {
+        "generated_sql": "SELECT id FROM customers",
+        "explanation": "Select customer IDs.",
+        "tables_used": [FRIENDLY],
+        "assumptions": [],
+        "warnings": [],
+    }
+
+    def response_for(model_data):
+        request = ai.httpx2.Request("POST", "https://api.anthropic.com/v1/messages")
+        return ai.httpx2.Response(200, request=request, json={
+            "model": "claude-responding-model",
+            "content": [{"type": "text", "text": json.dumps(model_data)}],
+        })
+
+    post = Mock(side_effect=[response_for(SUGGESTION), response_for(draft)])
+    monkeypatch.setattr(ai.httpx2, "post", post)
+    monkeypatch.setattr(ai, "validate_generated_sql", lambda sql, tables: (sql, set(tables)))
+    suggestion = suggest()
+    generated = ai.generate_sql("List customer IDs", {FRIENDLY: DATASET})
+
+    assert suggestion.optimized_sql == SUGGESTION["optimized_sql"].rstrip(";")
+    assert generated.generated_sql == draft["generated_sql"]
+    assert suggestion.generated_by == generated.generated_by == "claude-responding-model"
+    assert post.call_count == 2
+    for request, prompt in zip(post.call_args_list, [ai.SYSTEM_PROMPT, ai.GENERATOR_PROMPT]):
+        assert request.args == ("https://api.anthropic.com/v1/messages",)
+        assert request.kwargs["headers"]["x-api-key"] == "claude-test-key"
+        assert request.kwargs["json"]["model"] == "claude-test-model"
+        assert request.kwargs["json"]["system"] == prompt
+        assert "claude-test-key" not in json.dumps(request.kwargs["json"])
+    factory.assert_not_called()

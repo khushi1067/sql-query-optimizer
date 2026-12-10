@@ -5,13 +5,14 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>SQL Query Optimizer</title>
   <link rel="stylesheet" href="styles.css">
-  <script defer src="app.js?v=6"></script>
+  <script defer src="app.js?v=8"></script>
 </head>
 <body>
 <a class="skip-link" href="#main">Skip to workspace</a>
 <div class="topbar">
   <div class="topbar-inner">
     <a class="brand" href="./"><span class="brand-mark" aria-hidden="true">›_</span> SQL Optimizer</a>
+    <a id="private-workspace" hidden>Private workspace</a>
     <a id="workspace-link" href="#workspace" hidden>Workspace</a>
   </div>
 </div>
@@ -27,7 +28,7 @@
       <label>Access token <input id="token" type="password" autocomplete="off"></label>
       <button>Connect</button>
     </form>
-    <p id="connection-help">Enter your hosted Flask URL and workspace access token to use CSV uploads and Gemini.</p>
+    <p id="connection-help">Enter your hosted Flask URL and workspace access token to use CSV uploads and workspace AI.</p>
   </details>
   <p id="status" role="status" tabindex="-1"></p>
   <fieldset id="application" hidden>
@@ -93,7 +94,7 @@
         <section id="advisor" hidden>
           <h2>AI optimization advisor</h2>
           <form id="advise-form">
-            <label class="check"><input id="consent" type="checkbox" required> Share benchmark SQL, schemas, and performance metadata with Google Gemini</label>
+            <label class="check"><input id="consent" type="checkbox" required> Share benchmark SQL, schemas, and performance metadata with <span id="advisor-provider">Google Gemini</span></label>
             <label class="check" id="include-sample-label"><input id="include-sample" type="checkbox"> Also share up to 10 rows</label>
             <label id="sample-label" hidden>Sample table <select id="sample-table"></select></label>
             <button>Ask AI to optimize</button>
@@ -103,7 +104,7 @@
         <p id="csv-ai-note" hidden>Gemini is available for the sample dataset. Uploaded CSVs stay in your browser.</p>
         <section id="generator">
           <h2>AI SQL generator</h2>
-          <p>Gemini receives your question, table schemas, row counts, and suggested join keys.</p>
+          <p><span id="generator-provider">Gemini</span> receives your question, table schemas, row counts, and suggested join keys.</p>
           <form id="generate-form" class="actions">
             <label class="grow">Describe your query <input id="question" required maxlength="2000" placeholder="Which region had the highest sales?"></label>
             <button>Generate SQL</button>

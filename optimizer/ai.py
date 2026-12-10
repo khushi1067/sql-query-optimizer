@@ -39,7 +39,7 @@ class AdvisorError(Exception):
         self.exception_type = type(cause).__name__ if cause else type(self).__name__
         self.http_status = code
         logger.warning(
-            "Gemini failure stage=%s category=%s exception_type=%s error_code=%s",
+            "AI failure stage=%s category=%s exception_type=%s error_code=%s",
             stage, category, self.exception_type,
             code if code is not None else "-",
         )
@@ -51,7 +51,7 @@ class AdvisorError(Exception):
         return f"Stage: {stage} · {self.exception_type}{status}"
 
 
-class GeminiResult(BaseModel):
+class AIResult(BaseModel):
     _generated_by: str | None = PrivateAttr(default=None)
 
     @property
@@ -59,7 +59,7 @@ class GeminiResult(BaseModel):
         return self._generated_by
 
 
-class Suggestion(GeminiResult):
+class Suggestion(AIResult):
     model_config = ConfigDict(strict=True, str_strip_whitespace=True)
 
     optimized_sql: str = Field(description="One read-only PostgreSQL SELECT, or an empty string when no safe rewrite is recommended")
@@ -69,7 +69,7 @@ class Suggestion(GeminiResult):
     no_safe_optimization: bool
 
 
-class GeneratedQuery(GeminiResult):
+class GeneratedQuery(AIResult):
     model_config = ConfigDict(strict=True, str_strip_whitespace=True, extra="forbid")
 
     generated_sql: str
@@ -186,6 +186,14 @@ def _quota_retry_delay(exc: errors.APIError, backoff: float) -> float | None:
     return wait if wait <= MAX_QUOTA_WAIT_SECONDS else None
 
 
+def _json_prompt(payload: dict, response_model: type[BaseModel]) -> str:
+    return (
+        "Return only a JSON object as text. Match this schema:\n"
+        + json.dumps(response_model.model_json_schema())
+        + "\nInput data:\n" + json.dumps(payload, default=str)
+    )
+
+
 def _request(models: tuple[str, ...], key: str, payload: dict, retry_delays: tuple[float, ...], *,
              system_prompt: str = SYSTEM_PROMPT, response_model: type[BaseModel] = Suggestion,
              json_mode: bool = False, max_output_tokens: int | None = None,
@@ -199,11 +207,7 @@ def _request(models: tuple[str, ...], key: str, payload: dict, retry_delays: tup
                 retry_options=types.HttpRetryOptions(attempts=1),
             ),
         ) as client:
-            contents = (
-                "Return only a JSON object as text. Match this schema:\n"
-                + json.dumps(response_model.model_json_schema())
-                + "\nInput data:\n" + json.dumps(payload, default=str)
-            )
+            contents = _json_prompt(payload, response_model)
             options = {}
             if json_mode:
                 options["config"] = types.GenerateContentConfig(
@@ -253,19 +257,76 @@ def _request(models: tuple[str, ...], key: str, payload: dict, retry_delays: tup
         ) from None
 
 
+def workspace_provider() -> str:
+    return "Claude" if os.getenv("ANTHROPIC_API_KEY", "").strip() else "Gemini"
+
+
+def _request_claude(key: str, payload: dict, system_prompt: str,
+                    response_model: type[BaseModel]) -> tuple[str, str]:
+    model = os.getenv("ANTHROPIC_MODEL", "").strip() or "claude-sonnet-5-5"
+    try:
+        response = httpx2.post(
+            "https://api.anthropic.com/v1/messages",
+            headers={"x-api-key": key, "anthropic-version": "2023-06-01"},
+            json={
+                "model": model,
+                "max_tokens": 4096,
+                "system": system_prompt,
+                "messages": [{"role": "user", "content": _json_prompt(payload, response_model)}],
+            },
+            timeout=30.0,
+        )
+        response.raise_for_status()
+    except httpx2.HTTPStatusError as exc:
+        status = exc.response.status_code
+        category, message = {
+            400: ("invalid_request", "Claude rejected the request. Check API credits and model settings."),
+            401: ("authentication", "Claude rejected authentication. Check ANTHROPIC_API_KEY."),
+            403: ("access_denied", "Claude denied access. Check the key's permissions."),
+            404: ("model_unavailable", "Check ANTHROPIC_MODEL and the key's model access."),
+            429: ("rate_limit", "Claude is rate limiting requests. Try again later."),
+        }.get(status, ("api_error", "Claude could not complete the request. Try again."))
+        raise AdvisorError("request", category, message, cause=exc, code=status) from None
+    except httpx2.TimeoutException as exc:
+        raise AdvisorError("request", "timeout", "Claude timed out. Try again.", cause=exc) from None
+    except httpx2.RequestError as exc:
+        raise AdvisorError("request", "transport", "Could not reach Claude. Try again.", cause=exc) from None
+    try:
+        message = response.json()
+        result = "\n".join(block["text"] for block in message["content"] if block["type"] == "text")
+        return result, message["model"]
+    except (ValueError, TypeError, KeyError) as exc:
+        raise AdvisorError("response_parsing", "unreadable_response", "Could not read the Claude response.",
+                           cause=exc) from None
+
+
+def _workspace_request(payload: dict, retry_delays: tuple[float, ...], *,
+                       system_prompt: str = SYSTEM_PROMPT, response_model: type[BaseModel] = Suggestion,
+                       json_mode: bool = False) -> tuple[str | types.GenerateContentResponse, str, str]:
+    claude_key = os.getenv("ANTHROPIC_API_KEY", "").strip()
+    if claude_key:
+        response, model = _request_claude(claude_key, payload, system_prompt, response_model)
+        return response, model, "Claude"
+    models, key = _gemini_settings()
+    response, model = _request(models, key, payload, retry_delays, system_prompt=system_prompt,
+                               response_model=response_model, json_mode=json_mode)
+    return response, model, "Gemini"
+
+
 ResponseModel = TypeVar("ResponseModel", bound=BaseModel)
 
 
-def _parse_json(response: types.GenerateContentResponse, model: type[ResponseModel]) -> ResponseModel:
+def _parse_json(response: str | types.GenerateContentResponse, model: type[ResponseModel],
+                provider: str = "Gemini") -> ResponseModel:
     try:
-        text = (response.text or "").strip()
+        text = (response if isinstance(response, str) else response.text or "").strip()
     except Exception as exc:
         raise AdvisorError(
-            "response_parsing", "unreadable_response", "Could not read the Gemini response.",
+            "response_parsing", "unreadable_response", f"Could not read the {provider} response.",
             cause=exc,
         ) from None
     if not text:
-        raise AdvisorError("response_parsing", "empty_response", "Gemini returned an empty response. Try again.")
+        raise AdvisorError("response_parsing", "empty_response", f"{provider} returned an empty response. Try again.")
     fenced = re.fullmatch(r"```(?:json)?\s*(.*?)\s*```", text, flags=re.IGNORECASE | re.DOTALL)
     if fenced:
         text = fenced[1]
@@ -274,15 +335,15 @@ def _parse_json(response: types.GenerateContentResponse, model: type[ResponseMod
     except ValidationError as exc:
         category = "malformed_json" if exc.errors(include_input=False)[0]["type"] == "json_invalid" else "invalid_fields"
         raise AdvisorError(
-            "response_parsing", category, "Gemini returned invalid or incomplete suggestion data. Try again.",
+            "response_parsing", category, f"{provider} returned invalid or incomplete suggestion data. Try again.",
             cause=exc,
         ) from None
 
 
-def _parse_response(response: types.GenerateContentResponse) -> Suggestion:
-    proposal = _parse_json(response, Suggestion)
+def _parse_response(response: str | types.GenerateContentResponse, provider: str) -> Suggestion:
+    proposal = _parse_json(response, Suggestion, provider)
     if not all((proposal.explanation, proposal.expected_mechanism, proposal.cautions)):
-        raise AdvisorError("response_parsing", "invalid_fields", "Gemini left required suggestion details blank. Try again.")
+        raise AdvisorError("response_parsing", "invalid_fields", f"{provider} left required suggestion details blank. Try again.")
     return proposal
 
 
@@ -321,8 +382,6 @@ def get_suggestion(table: str | dict[str, dict], columns: list[tuple[str, str]] 
                    *, friendly_name: str | None = None,
                    indexes: dict[str, list[dict]] | None = None,
                    retry_delays: tuple[float, ...] = (0.5, 1.0)) -> Suggestion:
-    models, key = _gemini_settings()
-
     payload = {
         "best_sql": best["sql"],
         "measurements": [_summarize_measurement(result) for result in all_results],
@@ -353,8 +412,8 @@ def get_suggestion(table: str | dict[str, dict], columns: list[tuple[str, str]] 
             for name, dataset in relevant_tables.items()
         }
         payload["suggested_join_keys"] = suggested_relationships(relevant_tables)[:MAX_JOIN_HINTS]
-    response, used_model = _request(models, key, payload, retry_delays)
-    proposal = _parse_response(response)
+    response, used_model, provider = _workspace_request(payload, retry_delays)
+    proposal = _parse_response(response, provider)
     proposal._generated_by = used_model
     if proposal.no_safe_optimization and not proposal.optimized_sql:
         return proposal
@@ -363,7 +422,7 @@ def get_suggestion(table: str | dict[str, dict], columns: list[tuple[str, str]] 
     except QueryError as exc:
         raise AdvisorError(
             "validation", "invalid_sql",
-            "Gemini did not return an allowed SELECT query for the workspace.",
+            f"{provider} did not return an allowed SELECT query for the workspace.",
             cause=exc,
         ) from None
     return proposal.model_copy(update={"optimized_sql": "" if proposal.no_safe_optimization else checked})
@@ -397,7 +456,6 @@ def generate_sql(question: str, workspace: dict[str, dict], *,
     question = question.strip()
     if not 1 <= len(question) <= 2000 or not workspace:
         raise AdvisorError("request", "invalid_input", "Upload a CSV and enter a question of up to 2,000 characters.")
-    models, key = _gemini_settings()
     payload = {
         "question": question,
         "authorized_tables": {
@@ -407,24 +465,24 @@ def generate_sql(question: str, workspace: dict[str, dict], *,
         "suggested_join_keys": suggested_relationships(workspace)[:MAX_JOIN_HINTS],
         "allowed_functions": sorted(SAFE_FUNCTIONS),
     }
-    response, used_model = _request(
-        models, key, payload, retry_delays, system_prompt=GENERATOR_PROMPT,
+    response, used_model, provider = _workspace_request(
+        payload, retry_delays, system_prompt=GENERATOR_PROMPT,
         response_model=GeneratedQuery, json_mode=True,
     )
-    generated = _parse_json(response, GeneratedQuery)
+    generated = _parse_json(response, GeneratedQuery, provider)
     generated._generated_by = used_model
     if not generated.generated_sql:
         if generated.warnings and not generated.tables_used:
             return generated
-        raise AdvisorError("response_parsing", "missing_sql", "Gemini returned neither SQL nor a clarification.")
+        raise AdvisorError("response_parsing", "missing_sql", f"{provider} returned neither SQL nor a clarification.")
     tables = {name: dataset["table"] for name, dataset in workspace.items()}
     checked, references = check_generator_sql(generated.generated_sql, tables)
     if set(generated.tables_used) != references:
-        raise AdvisorError("validation", "invalid_tables_used", "Gemini's table list does not match its SQL. Try again.")
+        raise AdvisorError("validation", "invalid_tables_used", f"{provider}'s table list does not match its SQL. Try again.")
     return generated.model_copy(update={"generated_sql": checked, "tables_used": sorted(references)})
 
 
-def public_sample_ai(action: str, payload: dict) -> GeminiResult:
+def public_sample_ai(action: str, payload: dict) -> AIResult:
     """Generate sample advice without accessing a PostgreSQL connection or workspace."""
     _, key = _gemini_settings()
     model_name = os.getenv("OPTIMIZER_PUBLIC_GEMINI_MODEL", "gemini-3.5-flash-lite").strip()
